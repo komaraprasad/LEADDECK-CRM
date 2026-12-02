@@ -591,7 +591,7 @@ def test_commentminer_lead_shows_post_and_comment(db):
 
 
 def test_commentminer_groups_comments_emails_and_type(db):
-    from app.mappers.commentminer import map_payload, pick_emails, lead_type_from_headline
+    from app.mappers.commentminer import map_payload, split_emails, lead_type_from_headline
     from app import leads as L
     from app.merge import upsert_records
     base = {"author_name": "Dee P", "author_profile_url": "https://www.linkedin.com/in/dee-p", "author_headline": "SR US IT Recruiter at Sampleshaper inc",
@@ -612,8 +612,8 @@ def test_commentminer_groups_comments_emails_and_type(db):
     assert "on: Post B" in row["all_comments"] and "on: Post A" in row["all_comments"]
     assert row["latest_interaction"].startswith("2026-11-25")
     # a work email given by the tool is never replaced; nothing on their domain -> keep the tool's email
-    assert pick_emails("a@vendor.com", ["x@sampleshaper.com"], "https://sampleshaper.com")[0] == "a@vendor.com"
-    assert pick_emails("a@gmail.com", ["b@else.com"], "https://sampleshaper.com") == ("a@gmail.com", ["b@else.com"])
+    assert split_emails("a@vendor.com", ["x@sampleshaper.com"], "https://sampleshaper.com")[0] == "a@vendor.com"
+    assert split_emails("a@gmail.com", ["b@else.com"], "https://sampleshaper.com")[:2] == ("a@gmail.com", ["b@else.com"])
     assert lead_type_from_headline("Bench Sales Recruiter") == "employer_contact"
     assert lead_type_from_headline("Java Developer | Spring") == "unknown"
 

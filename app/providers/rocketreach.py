@@ -1,7 +1,7 @@
 """RocketReach adapter (API v2).
 
-ASSUMPTION (not verified against a live account): GET /person/lookup starts a lookup and returns a profile with a
-status; when status is not 'complete' we poll GET /person/checkStatus?ids=<id>. Emails carry `smtp_valid`
+GET /person/lookup starts a lookup and returns a profile with a status; when status is not 'complete' we poll
+GET /person/checkStatus?ids=<id>. A 404 means the person was not found (no credit charged). Emails carry `smtp_valid`
 (valid/invalid/inconclusive) and `grade`. Credits: one per lookup that returns data. Parsing tolerates missing fields.
 """
 from __future__ import annotations

@@ -3,7 +3,7 @@ import json
 from datetime import datetime, timedelta, timezone
 import pytest
 from app import crm, leads as L
-from tests.test_phase2 import mkperson, mkcamp
+from tests.test_phase2 import mkcamp
 from tests.test_crm import wapp, logged, user  # noqa: F401  (fixtures)
 
 

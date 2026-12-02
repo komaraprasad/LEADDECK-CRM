@@ -95,7 +95,7 @@ tr.dnc-row td{background:#fff6f6}
 .empty.big{padding:46px 20px;font-size:15.5px;color:var(--mut)}
 .empty .eico{display:block;margin:0 auto 12px;width:46px;height:46px;color:#b6bedb}
 /* ---------- filters ---------- */
-.card.toolbar{position:relative;z-index:30}/* keep the search suggestions above the funnel and board below */
+.card.toolbar{position:relative;z-index:30}/* keep the search suggestions above the board below */
 .suggest-wrap{position:relative;flex:1 1 170px;min-width:150px}.suggest-wrap input{width:100%}
 .suggest{position:absolute;z-index:40;left:0;right:0;top:calc(100% + 6px);background:#fff;border:1px solid #d3daea;border-radius:14px;box-shadow:0 16px 40px rgba(23,28,74,.16);max-height:310px;overflow-y:auto;padding:5px;transform-origin:top;animation:drop .14s var(--ease)}
 @keyframes drop{from{opacity:0;transform:translateY(-5px) scale(.98)}}
@@ -107,14 +107,6 @@ tr.dnc-row td{background:#fff6f6}
 .chip:hover{background:#e2e5ff;transform:none;box-shadow:none}.chip span{opacity:.6;margin-left:2px}
 @keyframes chipIn{from{opacity:0;transform:scale(.85)}}
 /* ---------- CRM board ---------- */
-.funnel{margin:0 0 18px}.funnel .bar{display:flex;gap:3px;height:12px;border-radius:999px;overflow:hidden;background:#e6eaf5}
-.funnel .seg{flex:var(--n) 1 0;min-width:6px;background:var(--c);transition:flex-grow .6s var(--ease),filter .15s;cursor:pointer;transform-origin:left;animation:grow .7s var(--ease) both}
-.funnel .seg:hover{filter:brightness(1.12)}.funnel .seg.zero{flex:0 0 0;min-width:0}
-.funnel .legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:9px}
-.funnel .legend button{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:600;color:var(--mut);padding:2px 4px;border-radius:6px}
-.funnel .legend button:hover{color:var(--text)}.funnel .legend button:focus-visible{outline:2px solid var(--aqua)}
-.funnel .legend i{width:9px;height:9px;border-radius:50%;background:var(--c)}.funnel .legend b{color:var(--text);font-family:var(--head)}
-@keyframes grow{from{transform:scaleX(0)}}
 .board{display:flex;gap:14px;overflow-x:auto;padding:4px 2px 16px;align-items:flex-start;scroll-snap-type:x proximity}
 .col{--c:var(--s-new);flex:0 0 262px;scroll-snap-align:start;background:#eaeefa;border-radius:16px;padding:0 8px 8px;border:2px solid transparent;transition:border-color .15s,background .15s,box-shadow .2s;overflow:hidden;position:relative}
 .col::before{content:'';display:block;height:4px;margin:0 -8px 4px;background:var(--c)}
@@ -190,7 +182,6 @@ button[role=tab][aria-selected=true]{background:linear-gradient(180deg,var(--bra
   main{padding:20px 16px 50px}.auth-art{display:none}.col{flex-basis:240px}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}}
-:where(.funnel .seg,.funnel .legend button){--c:var(--s-new)}
 .login .pwwrap input{padding-right:76px}
 table.wide{min-width:1080px}.qcell{white-space:nowrap}
 td:nth-child(3),td:nth-child(4),td:nth-child(5){min-width:130px}
@@ -344,7 +335,6 @@ th.sortable{padding:0}.thb{all:unset;cursor:pointer;display:block;padding:10px 1
 .seg.thin{height:18px}.seg.thin .sg:first-child{border-radius:6px 0 0 6px}.seg.thin .sg:last-child{border-radius:0 6px 6px 0}.seg.thin .sg:only-child{border-radius:6px}
 .o-matched{background:#5b3df5}.o-nf{background:#2f8fd6}.o-wp{background:#e0820a}.o-er{background:#d93a3f}
 .leg.row4{grid-template-columns:repeat(2,1fr);gap:8px 22px}
-.oe{display:flex;gap:16px;align-items:center;padding:6px 2px}.oe .eico{flex:none}.oe b{font-family:var(--head);font-size:16px}
 @media (max-width:1100px){.kpis.k4{grid-template-columns:repeat(2,1fr)}}
 @media (max-width:520px){.kpis.k4{grid-template-columns:1fr}.leg.row4{grid-template-columns:1fr}.spark{width:72px}.fr{grid-template-columns:90px 1fr 88px}}
 @media (prefers-reduced-motion:reduce){.meter i{animation:none}}

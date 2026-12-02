@@ -2,7 +2,7 @@ import pytest
 from app import crm, enrich as E, leads as L
 from app.config import Settings
 from app.db import Database
-from app.providers.base import ContactValue, ProviderResult
+from app.providers.base import ProviderResult
 from app.providers.fake import FakeProvider
 from app.web import create_app
 from tests.test_phase2 import mkperson, mkcamp, ok

@@ -1,4 +1,4 @@
-import io, json, pathlib
+import io, pathlib
 import pytest
 from app.config import Settings
 from app.db import Database

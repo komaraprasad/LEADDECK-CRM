@@ -1,9 +1,9 @@
-"""Analytics (Phase 5): read-only numbers computed from data LeadDeck already stores. No HTTP in here.
+"""Analytics: read-only numbers computed from data LeadDeck already stores. No HTTP in here.
 
 Every figure is derived from existing tables (people, contact_points, enrichment_items, credit_ledger,
-crm_leads, lead_events, tasks, lead_sources). Nothing here writes to the database.
+crm_leads, lead_events, tasks, lead_sources, sync_runs, job_postings). Nothing here writes to the database.
 Outreach numbers (sent / replies / bounces / unsubscribes) come from `lead_events` and stay empty until
-Phase 4 (or the /api/crm/events intake) records them; `outreach.connected` says whether any exist.
+an outreach tool posts them to /api/crm/events; `outreach.connected` says whether any exist.
 """
 from __future__ import annotations
 import json

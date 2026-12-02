@@ -1,9 +1,7 @@
 """Analytics: numbers come straight from stored data, are read-only, and stay honest when there is nothing to show."""
 from datetime import datetime, timedelta, timezone
-import pytest
 from app import analytics as A, crm
-from app.db import now_iso
-from tests.test_phase2 import mkperson, mkcamp
+from tests.test_phase2 import mkcamp
 from tests.test_crm import wapp, logged  # noqa: F401  (fixtures)
 from tests.test_ux import person
 
