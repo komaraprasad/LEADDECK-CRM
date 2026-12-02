@@ -1,5 +1,4 @@
 import pytest
-from app.db import Database
 
 
 def test_schema_creates_all_tables_and_is_rerunnable(db):

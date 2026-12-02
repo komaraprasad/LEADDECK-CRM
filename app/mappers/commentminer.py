@@ -97,14 +97,6 @@ def _host(website) -> str:
     return h
 
 
-def pick_emails(given, comment_texts, website) -> tuple:
-    """(main email, other emails written in their comments). The tool's email stays the main one, except when it
-    is a personal mailbox and a comment contains an address on the lead's own company website: that work address
-    is clearly theirs and better for outreach. Other addresses may belong to a colleague, so they are only listed."""
-    main, others, _ = split_emails(given, comment_texts, website)
-    return main, others
-
-
 def _emails_in(text) -> list:
     out = []
     for e in _EMAIL.findall(text or ""):

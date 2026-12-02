@@ -1,4 +1,4 @@
-# LeadDeck Phase 1 (separate copy). Secrets are set in the Render dashboard, never in this file.
+# LeadDeck on Render. Secrets are set in the Render dashboard, never in this file.
 services:
   - type: web
     name: leaddeck-sg

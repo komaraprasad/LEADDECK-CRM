@@ -258,7 +258,7 @@
         '<div class="px-3 pt-5 pb-2 text-[10.5px] font-bold tracking-[.14em] text-slate-600">TOOLS</div>' +
         TOOLS.map(t => item(t.key, t.name, t.icon, t.key)).join('') +
         '<div class="px-3 pt-5 pb-2 text-[10.5px] font-bold tracking-[.14em] text-slate-600">WORKSPACE</div>' +
-        [['/leads','Leads'],['/campaigns','Campaigns'],['/sync','Sync']].map(([h,l]) => `<a href="${h}" class="hover:bg-white/[.04] hover:text-slate-200 relative flex items-center gap-3 px-3 py-2.5 rounded-xl text-[14px] font-medium transition-colors">${l}</a>`).join('') +
+        [['/leads','Leads'],['/campaigns','Campaigns'],['/pipeline','CRM'],['/tasks','Tasks'],['/analytics','Analytics'],['/sync','Sync']].map(([h,l]) => `<a href="${h}" class="hover:bg-white/[.04] hover:text-slate-200 relative flex items-center gap-3 px-3 py-2.5 rounded-xl text-[14px] font-medium transition-colors">${l}</a>`).join('') +
         `<a href="#" onclick="fetch('/api/auth/logout',{method:'POST',headers:{'X-CSRF-Token':window.__csrf||''}}).then(()=>location.href='/login');return false" class="hover:bg-white/[.04] hover:text-slate-200 flex items-center gap-3 px-3 py-2.5 rounded-xl text-[14px] font-medium transition-colors">Sign out</a>`;
     }
 

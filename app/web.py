@@ -2,7 +2,6 @@
 from __future__ import annotations
 import os
 import hmac
-import json
 import secrets
 import threading
 import time
@@ -155,11 +154,6 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
     def page(path, filename):
         @login_required
         def view():
-            if filename == "index.html":  # add the newer workspace links without needing to rewrite the dashboard file
-                html = (STATIC / filename).read_text(encoding="utf-8")
-                old = "[['/leads','Leads'],['/campaigns','Campaigns'],['/sync','Sync']]"
-                new = "[['/leads','Leads'],['/campaigns','Campaigns'],['/pipeline','CRM'],['/tasks','Tasks'],['/analytics','Analytics'],['/sync','Sync']]"
-                return Response(html.replace(old, new), mimetype="text/html", headers={"Cache-Control": "no-cache"})
             return send_from_directory(STATIC, filename, max_age=0)
         app.add_url_rule(path, endpoint="page_" + filename, view_func=view)
     for path, filename in PAGES.items():

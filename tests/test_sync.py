@@ -1,4 +1,4 @@
-import json, pathlib, threading, time
+import json, pathlib, threading
 import pytest
 from app.config import Settings
 from app import sync as S

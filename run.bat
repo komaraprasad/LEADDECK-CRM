@@ -1,9 +1,9 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title LeadDeck - Phase 5 (analytics)
+title LeadDeck
 echo ============================================================
-echo   LeadDeck - Phase 5 (analytics) (leads layer)  http://localhost:3000
+echo   LeadDeck  http://localhost:3000
 echo ============================================================
 where python >nul 2>nul || (echo Python is not installed or not on PATH. & pause & exit /b 1)
 if not exist .venv ( python -m venv .venv || (pause & exit /b 1) )

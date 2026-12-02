@@ -289,7 +289,7 @@ def board(db: Database, campaign_id: int | None = None, owner: str | None = None
     return {"stages": STAGES, "columns": cols, "summary": summary}
 
 
-# ---------------------------------------------------------------- Phase 4 intake
+# ---------------------------------------------------------------- outreach event intake
 def _find_person_by_email(db: Database, email: str):
     email = (email or "").strip().lower()
     if not email:

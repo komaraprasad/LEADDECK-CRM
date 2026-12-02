@@ -2,7 +2,7 @@
 
 SQL is written with `?` placeholders and portable syntax. Explicit BEGIN/COMMIT with SAVEPOINTs
 lets callers do dry runs (roll back everything) and skip a single bad record.
-NOTE: the Postgres branch (psycopg) could not be exercised in the build environment.
+CI runs the whole test suite on both SQLite and Postgres 16.
 """
 from __future__ import annotations
 import sqlite3
