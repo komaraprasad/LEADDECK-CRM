@@ -386,7 +386,7 @@ const LD = (() => {
           const e = await api('/api/campaigns/' + id + '/enrich/estimate', { method: 'POST', json: { lead_cap: +leadCap.value } });
           const sk = Object.entries(e.skipped).filter(([, n]) => n).map(([k, n]) => n + ' ' + k.replace(/_/g, ' ')).join(', ') || 'none';
           const lookups = Math.min(e.would_look_up, +leadCap.value || e.would_look_up);
-          msg(out, `Would look up ${e.would_look_up} of ${e.campaign_leads} leads. ` + (cfg.extension ? 'No Person Exports: your browser extension looks them up with your RocketReach login.' : cfg.unlimited ? 'Each person RocketReach finds uses one of your Person Exports.' : `Estimated cost: ${e.estimated_credits} credits (hard cap ${creditCap.value}).`) + ` Skipped: ${sk}.` + (e.configured ? '' : ' API key is not set on the server, so a run is not possible yet.'), e.configured);
+          msg(out, `Would look up ${e.would_look_up} of ${e.campaign_leads} leads. ` + (cfg.extension ? 'No Person Exports: your browser extension looks them up with your RocketReach login.' : cfg.unlimited ? 'Each person RocketReach finds uses one of your Person Exports.' : `Estimated cost: ${e.estimated_credits} credits (hard cap ${creditCap.value}).`) + ` Skipped: ${sk}.` + (e.configured ? '' : cfg.extension ? ' Set up the LeadDeck extension first (Sync page → My RocketReach).' : ' RocketReach is not connected yet.'), e.configured);
           runBtn.disabled = !e.configured || !lookups;
         } catch (er) { msg(out, er.message); }
       }) }, cfg.unlimited ? 'Preview' : 'Estimate cost');
@@ -401,7 +401,7 @@ const LD = (() => {
         } catch (er) { msg(out, er.message); }
       } }, 'Run enrichment');
       const enrichCard = el('div', { class: 'card' }, el('h3', { style: 'margin-top:0' }, 'Enrich contacts (' + cfg.provider + ')'),
-        el('div', { class: 'mut' }, cfg.extension ? (cfg.extension_online ? 'Using your LeadDeck browser extension with your RocketReach login: no Person Exports are used; about 25 people a minute.' : 'Using your LeadDeck browser extension, which is not active right now: open this browser with the extension signed in (Sync page → My RocketReach).') : !cfg.configured ? 'RocketReach is not connected: add your API key or set up the extension on the Sync page (My RocketReach). You can still preview.' : cfg.unlimited ? 'Using your RocketReach API key. Run Preview first to see who will be looked up.' : 'API key found. Always run Estimate first; the run stops before it passes the credit cap.'),
+        cfg.extension && !cfg.extension_set_up ? el('div', { class: 'msg err' }, 'The LeadDeck extension is not installed yet. It does the lookups with your RocketReach login, free. ', el('a', { href: '/sync#my-rocketreach' }, 'Set up the extension →')) : el('div', { class: 'mut' }, cfg.extension ? (cfg.extension_online ? 'Using your LeadDeck browser extension with your RocketReach login: no Person Exports are used; about 25 people a minute.' : 'Your LeadDeck extension is set up but not active right now: open the browser where it is installed. A run you start waits and begins as soon as it checks in.') : !cfg.configured ? 'RocketReach is not connected: add your API key or set up the extension on the Sync page (My RocketReach). You can still preview.' : cfg.unlimited ? 'Using your RocketReach API key. Run Preview first to see who will be looked up.' : 'API key found. Always run Estimate first; the run stops before it passes the credit cap.'),
         el('div', { class: 'row', style: 'margin-top:8px' }, cfg.unlimited ? null : el('label', {}, 'Credit cap ', creditCap), el('label', {}, cfg.unlimited ? 'Leads per run ' : 'Lead cap ', leadCap), estBtn, runBtn), out, el('div', { style: 'margin-top:10px' }, runs));
       detail.replaceChildren(enrichCard, el('div', { class: 'card' }, el('div', { class: 'row' }, el('h2', { style: 'margin:0' }, c.name), el('span', { class: 'mut' }, c.lead_count + ' leads'), el('span', { style: 'flex:1' }),
         el('a', { class: 'btn ghost', href: '/api/campaigns/' + id + '/export.csv' }, 'Export CSV'), el('a', { class: 'btn ghost', href: '/api/campaigns/' + id + '/export.xlsx' }, 'Export Excel')),
@@ -496,21 +496,28 @@ const LD = (() => {
 
   // Every user connects their own RocketReach through the LeadDeck browser extension (free: no Person Exports).
   async function myRocketReachCard() {
-    const card = el('div', { class: 'card' });
+    const card = el('div', { class: 'card', id: 'my-rocketreach' });
     let s = {};
     try { s = await api('/api/me/rocketreach'); } catch (x) { card.append(el('div', { class: 'mut' }, x.message)); return card; }
-    const installed = document.documentElement.dataset.leaddeckExtension === '1';
-    const status = s.extension_online ? el('span', { class: 'tag cand' }, 'Connected · ready')
-      : s.extension_connected ? el('span', { class: 'tag' }, 'Signed in · open this browser to run lookups')
-      : el('span', { class: 'tag' }, installed ? 'Installed · sign in to the extension' : 'Not set up yet');
-    card.append(el('h3', { style: 'margin-top:0' }, 'My RocketReach'),
-      el('div', { class: 'mut', style: 'margin:-4px 0 10px' }, 'Run enrichment looks people up with your own RocketReach login, in your browser, through the LeadDeck extension. No credits or Person Exports are used on plans with unlimited lookups; about 25 people a minute.'),
-      el('div', { class: 'row' }, status, el('a', { class: 'btn ghost', href: '/extension.zip' }, 'Download extension')),
-      el('ol', { class: 'mut', style: 'margin:10px 0 0;padding-left:18px;line-height:1.7' },
-        el('li', {}, 'Download the extension and unzip it.'),
-        el('li', {}, 'Open chrome://extensions (or edge://extensions), turn on Developer mode, click Load unpacked and pick the unzipped leaddeck-extension folder.'),
-        el('li', {}, 'Click the LeadDeck icon in the toolbar and sign in with your LeadDeck email and password (address: ' + location.origin + ').'),
-        el('li', {}, 'Stay logged in to rocketreach.co in the same browser, then click Run enrichment on any campaign.')));
+    const steps = () => el('ol', { class: 'mut', style: 'margin:10px 0 0;padding-left:18px;line-height:1.7' },
+      el('li', {}, 'Click Download extension and unzip the file.'),
+      el('li', {}, 'Open chrome://extensions (or edge://extensions), turn on Developer mode, click Load unpacked and pick the unzipped leaddeck-extension folder.'),
+      el('li', {}, 'Click the LeadDeck icon in the toolbar and sign in with your LeadDeck email and password (address: ' + location.origin + ').'),
+      el('li', {}, 'Stay logged in to rocketreach.co in the same browser. This card then shows Connected.'));
+    const download = (label, ghost) => el('a', { class: 'btn' + (ghost ? ' ghost' : ''), href: '/extension.zip' }, label);
+    const intro = el('div', { class: 'mut', style: 'margin:-4px 0 10px' }, 'Run enrichment looks people up with your own RocketReach login, in your browser, through the LeadDeck extension. No credits or Person Exports are used on plans with unlimited lookups; about 25 people a minute.');
+    if (s.extension_online) {
+      card.append(el('h3', { style: 'margin-top:0' }, 'My RocketReach'), intro,
+        el('div', { class: 'row' }, el('span', { class: 'tag cand' }, 'Connected · ready'), el('span', { class: 'mut' }, 'Your extension is active in a browser. Run enrichment from any campaign.')));
+    } else if (s.extension_connected) {
+      const more = el('details', { style: 'margin-top:10px' }, el('summary', { class: 'mut', style: 'cursor:pointer' }, 'Using a different computer or browser? Install it there'), download('Download extension', true), steps());
+      card.append(el('h3', { style: 'margin-top:0' }, 'My RocketReach'), intro,
+        el('div', { class: 'row' }, el('span', { class: 'tag' }, 'Extension set up · not active right now')),
+        el('div', { class: 'mut', style: 'margin-top:6px' }, 'Open the Chrome or Edge where you installed the LeadDeck extension (it checks in within 30 seconds), and stay logged in to rocketreach.co there.'), more);
+    } else {
+      card.append(el('h3', { style: 'margin-top:0' }, 'My RocketReach · set up the extension'), intro,
+        el('div', { class: 'row' }, el('span', { class: 'tag bad' }, 'Extension not installed'), download('Download extension')), steps());
+    }
     return card;
   }
 

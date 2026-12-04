@@ -65,12 +65,17 @@ def test_extension_signs_in_and_only_handles_its_own_users_runs():
     assert cfg["extension"] and cfg["configured"] and cfg["extension_online"] is False
     a, b = mkperson(db, "Asha Rao", "https://www.linkedin.com/in/asha", "Globex"), mkperson(db, "Ravi K", "https://www.linkedin.com/sales/lead/x", "Initech")
     cid = mkcamp(db, [a, b])
-    assert ana.post(f"/api/campaigns/{cid}/enrich/estimate", json={}).get_json()["configured"] is True
-    r = ana.post(f"/api/campaigns/{cid}/enrich", json={"confirm": True, "lead_cap": 5})
-    assert r.status_code == 202 and r.get_json()["status"] == "queued"
+    # not set up yet: told so, and Run is refused
+    assert ana.get("/api/enrich/config").get_json()["extension_set_up"] is False
+    assert ana.post(f"/api/campaigns/{cid}/enrich/estimate", json={}).get_json()["configured"] is False
+    assert "Set up the LeadDeck extension" in ana.post(f"/api/campaigns/{cid}/enrich", json={"confirm": True, "lead_cap": 5}).get_json()["error"]
     ext = app.test_client()
     assert ext.post("/api/ext/login", json={"email": "ana@example.com", "password": "wrong"}).status_code == 401
     tok = ext.post("/api/ext/login", json={"email": "ana@example.com", "password": "anapass123"}).get_json()["token"]
+    assert ana.get("/api/me/rocketreach").get_json()["extension_connected"] is True       # set up: no download prompt any more
+    assert ana.post(f"/api/campaigns/{cid}/enrich/estimate", json={}).get_json()["configured"] is True
+    r = ana.post(f"/api/campaigns/{cid}/enrich", json={"confirm": True, "lead_cap": 5})
+    assert r.status_code == 202 and r.get_json()["status"] == "queued"
     ben_tok = ext.post("/api/ext/login", json={"email": "ben@example.com", "password": "benpass123"}).get_json()["token"]
     H = lambda t: {"X-LeadDeck-Token": t}
     assert ext.post("/api/ext/next", headers=H(ben_tok)).get_json()["job"] is None     # ben's browser never gets ana's run

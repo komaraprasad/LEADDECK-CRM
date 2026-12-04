@@ -405,7 +405,8 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
         prov, mode = rr.provider_for(u)
         ext = mode == "extension"
         return jsonify(provider=prov.name, method=mode, configured=ext or prov.configured(), extension=ext,
-                       extension_online=ext and rr.ext_online(u["id"]), unlimited=not prov.credits_per_lookup,
+                       extension_online=ext and rr.ext_online(u["id"]), extension_set_up=ext and rr.ext_set_up(u["id"]),
+                       unlimited=not prov.credits_per_lookup,
                        default_credit_cap=settings.enrich_credit_cap, default_lead_cap=settings.enrich_lead_cap)
 
     @app.post("/api/campaigns/<int:cid>/enrich/estimate")
@@ -414,9 +415,11 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
         campaign_or_404(cid)
         b = request.get_json(silent=True) or {}
         try:
-            prov, mode = rr.provider_for(current_user())
+            u = current_user()
+            prov, mode = rr.provider_for(u)
             est = E.estimate(db, cid, prov, int_body(b, "lead_cap", settings.enrich_lead_cap), *ids_from(b))
-            est["configured"] = mode == "extension" or est["configured"]
+            if mode == "extension":  # the Run button stays off until this user has set up the extension
+                est["configured"] = rr.ext_set_up(u["id"])
             return jsonify(est)
         except ValueError as e:
             return jsonify(error=str(e)), 400
@@ -439,6 +442,8 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
         u = current_user()
         prov, mode = rr.provider_for(u)
         if mode == "extension":
+            if not rr.ext_set_up(u["id"]):
+                return jsonify(error="Set up the LeadDeck extension first: Sync page → My RocketReach."), 400
             if lead_cap < 1:
                 return jsonify(error="lead_cap must be at least 1"), 400
             run = rr.queue(u, cid, lead_cap, pids, include_done)

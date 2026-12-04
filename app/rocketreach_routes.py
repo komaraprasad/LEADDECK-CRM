@@ -278,6 +278,7 @@ def register(app, db, settings, provider, login_required, admin_required, curren
         pass
     rr = RR()
     rr.provider_for, rr.ext_online, rr.queue = provider_for, ext_online, queue
+    rr.ext_set_up = lambda uid: bool(SS.get(db, _k(uid, "ext_token_hash")))
     return rr
 
 
