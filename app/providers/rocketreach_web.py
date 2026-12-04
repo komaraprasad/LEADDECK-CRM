@@ -194,6 +194,7 @@ class RocketReachWeb(Provider):
         if state == "timeout":
             return ProviderResult("error", error="RocketReach results did not load in time")
         card = page.locator("[data-profile-card-id]").first
+        card = self._reveal(page, card)
         try:  # 'View More' reveals the extra emails/phones ("+1 phone")
             more = card.get_by_text("View More", exact=True)
             if more.count():
@@ -206,6 +207,45 @@ class RocketReachWeb(Provider):
         except Exception as e:
             return ProviderResult("error", error="could not read the result card (%s)" % type(e).__name__)
         return parse_card(data)
+
+    def _reveal(self, page, card):
+        """New people show masked contacts (+91 91004 6XXXX) behind 'Get Contact Info'. On this plan that click is
+        an unlimited lookup (no Person Export). Click it, wait until real email/phone links appear (or RocketReach
+        says it has none); if the card is still loading, reload the search once (the reveal is kept). Returns the card."""
+        try:
+            btn = card.get_by_text("Get Contact Info", exact=True)
+            visible = [btn.nth(i) for i in range(btn.count()) if btn.nth(i).is_visible()]
+            if not visible:
+                return card
+            visible[0].click(timeout=5000)
+        except Exception:
+            return card
+        if self._wait_revealed(page):
+            return page.locator("[data-profile-card-id]").first
+        try:
+            page.reload(wait_until="domcontentloaded")
+            if self._wait_for_results(page) == "card":
+                self._wait_revealed(page)
+        except Exception:
+            pass
+        return page.locator("[data-profile-card-id]").first
+
+    def _wait_revealed(self, page) -> bool:
+        end = time.time() + self.timeout_s
+        while time.time() < end:
+            page.wait_for_timeout(1000)
+            try:
+                card = page.locator("[data-profile-card-id]").first
+                txt = card.inner_text()
+                links = card.evaluate("""c => [...c.querySelectorAll('a[href^="mailto:"],a[href^="tel:"]')].map(a => a.innerText)""")
+            except Exception:
+                continue
+            if "Get Contact Info" in txt:
+                continue
+            if any(l and "X" not in l.upper().replace("MAILTO", "") for l in links) or "No valid contact information found" in txt:
+                page.wait_for_timeout(500)
+                return True
+        return False
 
     empty_wait_s = 6.0
 
