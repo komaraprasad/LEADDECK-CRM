@@ -28,6 +28,9 @@ class Settings:
     tool_urls: dict = field(default_factory=lambda: dict(DEFAULT_TOOL_URLS))
     rocketreach_api_key: str = ""
     rocketreach_lookup_type: str = "premium"
+    # how users look people up unless they chose otherwise: "extension" (free, their browser) or "api" (paid key).
+    # get_settings() makes it "extension" (the only way shown in the UI); ROCKETREACH_DEFAULT_METHOD=api switches it.
+    rocketreach_default_method: str = "api"
     rocketreach_unlimited: bool = False  # plan with unlimited lookups: lookups cost no credits
     enrich_credit_cap: int = 25
     enrich_lead_cap: int = 10
@@ -69,6 +72,7 @@ def get_settings(env=None) -> Settings:
         tool_urls=urls,
         rocketreach_api_key=env.get("ROCKETREACH_API_KEY", "").strip(),
         rocketreach_lookup_type=env.get("ROCKETREACH_LOOKUP_TYPE", "premium").strip(),
+        rocketreach_default_method="api" if env.get("ROCKETREACH_DEFAULT_METHOD", "").strip().lower() == "api" else "extension",
         rocketreach_unlimited=env.get("ROCKETREACH_UNLIMITED", "true").strip().lower() not in ("0", "false", "no", ""),
         enrich_credit_cap=_int(env.get("ENRICH_DEFAULT_CREDIT_CAP"), 25),
         enrich_lead_cap=_int(env.get("ENRICH_DEFAULT_LEAD_CAP"), 10),
