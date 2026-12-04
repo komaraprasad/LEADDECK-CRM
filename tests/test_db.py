@@ -30,6 +30,15 @@ def test_transaction_rollback_and_savepoint(db):
     assert [r["name"] for r in db.query("SELECT name FROM campaigns")] == ["keep"]
 
 
+def test_no_literal_percent_in_sql_text():
+    """psycopg reads % in the SQL text as a placeholder; SQLite does not, so only the live (Postgres) site broke.
+    LIKE patterns must be passed as parameters."""
+    import pathlib, re
+    bad = [f"{f}:{n}" for f in pathlib.Path("app").rglob("*.py")
+           for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1) if re.search(r"LIKE\s+'[^']*%", line, re.I)]
+    assert bad == [], "pass LIKE patterns as parameters: " + ", ".join(bad)
+
+
 def test_no_untyped_parameter_null_checks_in_sql():
     """Postgres cannot type a bare parameter in '? IS NULL' ("could not determine data type of parameter"),
     while SQLite accepts it. That once made 49 of 50 Hiring Badge leads fail on the live (Postgres) site."""
