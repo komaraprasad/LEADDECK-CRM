@@ -500,8 +500,8 @@ const LD = (() => {
     let s = {};
     try { s = await api('/api/me/rocketreach'); } catch (x) { card.append(el('div', { class: 'mut' }, x.message)); return card; }
     const steps = () => el('ol', { class: 'mut', style: 'margin:10px 0 0;padding-left:18px;line-height:1.7' },
-      el('li', {}, 'Click Download extension and unzip the file.'),
-      el('li', {}, 'Open chrome://extensions (or edge://extensions), turn on Developer mode, click Load unpacked and pick the unzipped leaddeck-extension folder.'),
+      el('li', {}, 'Click Download extension, then right-click the file → Extract All.'),
+      el('li', {}, 'Open chrome://extensions (or edge://extensions), turn on Developer mode, click Load unpacked and pick the extracted leaddeck-extension folder (the one with manifest.json inside).'),
       el('li', {}, 'Click the LeadDeck icon in the toolbar and sign in with your LeadDeck email and password (address: ' + location.origin + ').'),
       el('li', {}, 'Stay logged in to rocketreach.co in the same browser. This card then shows Connected.'));
     const download = (label, ghost) => el('a', { class: 'btn' + (ghost ? ' ghost' : ''), href: '/extension.zip' }, label);
