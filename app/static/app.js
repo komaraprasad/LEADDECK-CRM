@@ -400,7 +400,7 @@ const LD = (() => {
         } catch (er) { msg(out, er.message); }
       } }, 'Run enrichment');
       const enrichCard = el('div', { class: 'card' }, el('h3', { style: 'margin-top:0' }, 'Enrich contacts (' + cfg.provider + ')'),
-        el('div', { class: 'mut' }, !cfg.configured ? 'API key not set: add ROCKETREACH_API_KEY to .env and restart. You can still preview.' : cfg.unlimited ? 'API key found. Unlimited lookups on your plan: no credits are used. Run Preview first to see who will be looked up.' : 'API key found. Always run Estimate first; the run stops before it passes the credit cap.'),
+        el('div', { class: 'mut' }, !cfg.configured ? 'RocketReach is not connected: an admin can add the API key on the Sync page. You can still preview.' : cfg.unlimited ? 'API key found. Unlimited lookups on your plan: no credits are used. Run Preview first to see who will be looked up.' : 'API key found. Always run Estimate first; the run stops before it passes the credit cap.'),
         el('div', { class: 'row', style: 'margin-top:8px' }, cfg.unlimited ? null : el('label', {}, 'Credit cap ', creditCap), el('label', {}, cfg.unlimited ? 'Leads per run ' : 'Lead cap ', leadCap), estBtn, runBtn), out, el('div', { style: 'margin-top:10px' }, runs));
       detail.replaceChildren(enrichCard, el('div', { class: 'card' }, el('div', { class: 'row' }, el('h2', { style: 'margin:0' }, c.name), el('span', { class: 'mut' }, c.lead_count + ' leads'), el('span', { style: 'flex:1' }),
         el('a', { class: 'btn ghost', href: '/api/campaigns/' + id + '/export.csv' }, 'Export CSV'), el('a', { class: 'btn ghost', href: '/api/campaigns/' + id + '/export.xlsx' }, 'Export Excel')),
@@ -483,6 +483,7 @@ const LD = (() => {
       counts, el('div', { class: 'row', style: 'margin:6px 0 14px' }, allBtn), box, cards,
       el('div', { class: 'card' }, el('h3', { style: 'margin-top:0' }, 'Recent runs'),
         el('div', { class: 'tscroll' }, el('table', {}, el('thead', {}, el('tr', {}, ...['Started', 'Tool', 'Status', 'Counts', 'First error'].map(h => el('th', {}, h)))), hist))));
+    if (me.role === 'admin') main.append(await rocketReachCard());
     if (me.role === 'admin') {
       const e = el('input', { type: 'email', placeholder: 'new user email' }), p = el('input', { type: 'password', placeholder: 'password (8+ chars)' }), ub = el('div');
       main.append(el('div', { class: 'card' }, el('h3', { style: 'margin-top:0' }, 'Add a user'), el('div', { class: 'mut', style: 'margin:-4px 0 10px' }, 'They sign in with this email and password. To reset a password later, use scripts/manage_user.py.'), el('div', { class: 'row' }, e, p, el('button', { class: 'ghost', onclick: ev => busy(ev.currentTarget, async () => {
@@ -491,6 +492,33 @@ const LD = (() => {
     await load();
   }
 
+
+  // Admin card: connect RocketReach (key stored encrypted on the server, shown masked).
+  async function rocketReachCard() {
+    const card = el('div', { class: 'card' }), out = el('div');
+    async function render(s) {
+      const keyIn = el('input', { type: 'password', placeholder: 'paste your RocketReach API key', autocomplete: 'off', style: 'min-width:280px' });
+      const unl = el('input', { type: 'checkbox' }); unl.checked = !!s.unlimited;
+      const lt = el('select', {}, ...[['premium', 'Premium (emails + phones)'], ['phone', 'Phone'], ['', 'RocketReach default']].map(([v, t]) => { const o = el('option', { value: v }, t); if (v === s.lookup_type) o.selected = true; return o; }));
+      const save = async (body, okText) => { try { const r = await api('/api/settings/rocketreach', { method: 'PUT', json: body }); toast(okText); render(r); } catch (x) { msg(out, x.message); } };
+      const test = el('button', { class: 'ghost', onclick: ev => busy(ev.currentTarget, async () => {
+        try { const r = await api('/api/settings/rocketreach/test', { method: 'POST', json: keyIn.value.trim() ? { api_key: keyIn.value.trim() } : {} }); msg(out, r.ok ? 'Connected ✓' + (r.account ? ' · ' + r.account : '') : r.error, r.ok); } catch (x) { msg(out, x.message); } }) }, 'Test connection');
+      const saveKey = el('button', { onclick: ev => busy(ev.currentTarget, async () => { if (!keyIn.value.trim()) return msg(out, 'Paste the API key first.'); await save({ api_key: keyIn.value.trim() }, 'RocketReach key saved'); }) }, s.source === 'saved' ? 'Replace key' : 'Save key');
+      const remove = s.source === 'saved' ? el('button', { class: 'ghost', onclick: async () => { if (!confirm('Remove the saved RocketReach key?')) return; try { render(await api('/api/settings/rocketreach/key', { method: 'DELETE' })); toast('Key removed'); } catch (x) { msg(out, x.message); } } }, 'Remove') : null;
+      unl.onchange = () => save({ unlimited: unl.checked }, 'Saved');
+      lt.onchange = () => save({ lookup_type: lt.value }, 'Saved');
+      const status = s.needs_reentry ? el('span', { class: 'tag bad' }, 'Key needs to be entered again (SECRET_KEY changed)')
+        : s.configured ? el('span', { class: 'tag cand' }, 'Connected · ' + s.masked + (s.source === 'environment' ? ' (from server settings)' : ''))
+        : el('span', { class: 'tag' }, 'Not connected');
+      card.replaceChildren(el('h3', { style: 'margin-top:0' }, 'RocketReach'),
+        el('div', { class: 'mut', style: 'margin:-4px 0 10px' }, 'Used by Run enrichment on the Campaigns page. The key is stored encrypted and never shown in full. Find it in RocketReach → Account → API Usage & Settings.'),
+        el('div', { class: 'row' }, status),
+        el('div', { class: 'row', style: 'margin-top:10px' }, keyIn, saveKey, test, remove),
+        el('div', { class: 'row', style: 'margin-top:10px' }, el('label', {}, unl, ' Unlimited lookups plan (no credits counted)'), el('label', {}, 'Lookup type ', lt)), out);
+    }
+    try { await render(await api('/api/settings/rocketreach')); } catch (x) { card.replaceChildren(el('div', { class: 'mut' }, x.message)); }
+    return card;
+  }
 
   // ----------------------------------------------------------- CRM shared
   const STAGE_LABEL = { new: 'New', enriched: 'Enriched', ready: 'Ready to contact', contacted: 'Contacted', replied: 'Replied', interested: 'Interested', meeting: 'Meeting booked', won: 'Won', lost: 'Lost', not_a_fit: 'Not a fit' };

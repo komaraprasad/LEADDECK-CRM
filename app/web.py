@@ -10,7 +10,7 @@ import urllib.request
 from functools import wraps
 from pathlib import Path
 from flask import Flask, Response, abort, jsonify, redirect, request, send_from_directory, session
-from app import auth, enrich as E, leads as L
+from app import auth, enrich as E, leads as L, settings_store as SS
 from app.config import Settings, TOOLS, TOOL_LABELS, get_settings
 from app.db import Database, now_iso
 from app.exporter import build_csv, build_xlsx
@@ -65,6 +65,20 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
     db.execute("UPDATE enrichment_runs SET status='failed', note='interrupted by a restart', finished=? WHERE status='running'", (now_iso(),))
     provider = provider or RocketReach(settings.rocketreach_api_key, lookup_type=settings.rocketreach_lookup_type,
                                        unlimited=settings.rocketreach_unlimited)
+
+    def rr_settings():
+        """RocketReach settings: what an admin saved in LeadDeck wins over the environment variables."""
+        key, unreadable = SS.get_secret(db, app.secret_key, "rocketreach_api_key")
+        unl, lt = SS.get(db, "rocketreach_unlimited"), SS.get(db, "rocketreach_lookup_type")
+        return {"api_key": key or settings.rocketreach_api_key, "saved": bool(key), "unreadable": unreadable,
+                "unlimited": settings.rocketreach_unlimited if unl is None else unl == "1",
+                "lookup_type": settings.rocketreach_lookup_type if lt is None else lt}
+
+    def apply_rr_settings():
+        if isinstance(provider, RocketReach):
+            s = rr_settings()
+            provider.reconfigure(s["api_key"], s["lookup_type"], s["unlimited"])
+
     from app import crm as _crm
     _crm.backfill(db)
     enrich_lock = threading.Lock()
@@ -75,6 +89,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
     app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
                       SESSION_COOKIE_SECURE=settings.secure_cookies, MAX_CONTENT_LENGTH=11 * 1024 * 1024)
     app.config["DB"], app.config["SETTINGS"] = db, settings
+    apply_rr_settings()
     limiter = auth.RateLimiter(5, 60)
 
     # ------------------------------------------------------------ guards
@@ -195,6 +210,54 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
         except ValueError as e:
             return jsonify(error=str(e)), 400
         return jsonify(id=uid), 201
+
+    # ------------------------------------------------- RocketReach settings (admin)
+    def rr_view():
+        s = rr_settings()
+        return {"configured": bool(s["api_key"]), "source": "saved" if s["saved"] else ("environment" if s["api_key"] else None),
+                "masked": SS.mask(s["api_key"]), "needs_reentry": s["unreadable"] and not s["api_key"],
+                "unlimited": s["unlimited"], "lookup_type": s["lookup_type"]}
+
+    @app.get("/api/settings/rocketreach")
+    @admin_required
+    def rr_get():
+        return jsonify(rr_view())
+
+    @app.put("/api/settings/rocketreach")
+    @admin_required
+    def rr_put():
+        b, user = request.get_json(silent=True) or {}, current_user()["email"]
+        key = b.get("api_key")
+        if key is not None:
+            key = str(key).strip()
+            if not key or len(key) > 200 or any(c.isspace() for c in key):
+                return jsonify(error="Enter the API key exactly as RocketReach shows it."), 400
+            SS.put_secret(db, app.secret_key, "rocketreach_api_key", key, user)
+        if "unlimited" in b:
+            SS.put(db, "rocketreach_unlimited", "1" if b["unlimited"] else "0", user)
+        if "lookup_type" in b:
+            lt = str(b["lookup_type"] or "").strip()
+            if lt not in ("premium", "phone", ""):
+                return jsonify(error="lookup_type must be premium, phone or empty"), 400
+            SS.put(db, "rocketreach_lookup_type", lt, user)
+        apply_rr_settings()
+        return jsonify(rr_view())
+
+    @app.delete("/api/settings/rocketreach/key")
+    @admin_required
+    def rr_delete_key():
+        SS.delete(db, "rocketreach_api_key")
+        apply_rr_settings()
+        return jsonify(rr_view())
+
+    @app.post("/api/settings/rocketreach/test")
+    @admin_required
+    def rr_test():
+        if not isinstance(provider, RocketReach):
+            return jsonify(ok=True, account="test provider")
+        b = request.get_json(silent=True) or {}
+        key = str(b["api_key"]).strip() if b.get("api_key") else None
+        return jsonify(provider.check(key))
 
     # ------------------------------------------------------------- leads
     def filters_from(args):
@@ -419,7 +482,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
         except ValueError as e:
             return jsonify(error=str(e)), 400
         if not provider.configured():
-            return jsonify(error="ROCKETREACH_API_KEY is not set on the server. Add it to .env and restart."), 400
+            return jsonify(error="RocketReach is not connected. An admin can add the API key on the Sync page."), 400
         if credit_cap < 1 or lead_cap < 1:
             return jsonify(error="credit_cap and lead_cap must be at least 1"), 400
         if not enrich_lock.acquire(blocking=False):

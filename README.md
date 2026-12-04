@@ -75,7 +75,7 @@ Set in `.env` locally, or in the Render dashboard in production (see `.env.examp
 | `DATABASE_URL` | `sqlite:///leaddeck.db` locally; Neon connection string in production (required on Render) |
 | `SECRET_KEY` | long random string; the app refuses to start without one |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | first admin, created only when there are no users |
-| `ROCKETREACH_API_KEY` | enables enrichment |
+| `ROCKETREACH_API_KEY` | optional: an admin can instead paste the key on the Sync page (stored encrypted; the saved key wins) |
 | `ROCKETREACH_LOOKUP_TYPE` | default `premium` (includes phones) |
 | `ROCKETREACH_UNLIMITED` | default `true`: the plan has unlimited lookups, so lookups count 0 credits and the credit cap is hidden. Set `false` on a per-credit plan |
 | `ENRICH_DEFAULT_CREDIT_CAP`, `ENRICH_DEFAULT_LEAD_CAP` | default caps per enrichment run (25 / 10) |

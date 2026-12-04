@@ -57,4 +57,8 @@ MIGRATIONS = [
     [  # version 7: phone line type from the provider (mobile / direct dial / office / other)
         "ALTER TABLE contact_points ADD COLUMN line_type TEXT",
     ],
+    [  # version 8: settings an admin changes from the UI (secrets stored encrypted)
+        "CREATE TABLE app_settings ({PK}, key TEXT NOT NULL, value TEXT, updated_by TEXT, updated_at TEXT)",
+        "CREATE UNIQUE INDEX uq_app_settings_key ON app_settings(key)",
+    ],
 ]

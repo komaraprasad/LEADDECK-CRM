@@ -285,7 +285,7 @@ def test_web_validation_and_missing_key(wapp):
     assert c.post("/api/campaigns/999/enrich/estimate", json={}).status_code == 404
     prov._configured = False
     r = c.post(f"/api/campaigns/{cid}/enrich", json={"confirm": True, "credit_cap": 5, "lead_cap": 5})
-    assert r.status_code == 400 and "ROCKETREACH_API_KEY" in r.get_json()["error"]
+    assert r.status_code == 400 and "not connected" in r.get_json()["error"]
     assert c.get("/api/enrich/config").get_json()["configured"] is False
 
 
