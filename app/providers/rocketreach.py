@@ -44,8 +44,19 @@ def parse_profile(p: dict) -> ProviderResult:
 
 def parse_web_profile(p: dict) -> ProviderResult:
     """A profile from RocketReach's website (sent by the LeadDeck extension). It has the API's format, so it goes
-    through the same parser; the website also lists the employer's office lines separately (office_phones)."""
-    r = parse_profile(p)
+    through the same parser. Two differences: the website names an email's check `validity` and its grade
+    `confidence_grade` (the API: `smtp_valid`, `grade`), and it lists the employer's office lines separately."""
+    emails = []
+    for e in p.get("emails") or []:
+        if isinstance(e, dict):
+            e = dict(e)
+            if not e.get("smtp_valid") and e.get("validity"):
+                v = str(e["validity"]).lower()
+                e["smtp_valid"] = v if v in ("valid", "invalid") else "inconclusive"
+            if not e.get("grade") and e.get("confidence_grade"):
+                e["grade"] = e["confidence_grade"]
+        emails.append(e)
+    r = parse_profile({**p, "emails": emails})
     seen = {_digits(c.value)[-10:] for c in r.phones + r.company_phones}
     for op in p.get("office_phones") or []:
         num = str((op.get("number") if isinstance(op, dict) else op) or "").strip()
