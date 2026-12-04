@@ -195,24 +195,9 @@ def run_enrichment(db: Database, provider: Provider, cid: int, credit_cap: int, 
     return db.one("SELECT * FROM enrichment_runs WHERE id=?", (run_id,))
 
 
-BATCH = 25  # people per batch for providers that look several up at once (the website method)
-
-
 def _lookup_all(db: Database, provider: Provider, todo: list[dict], run_id: int, credit_cap: int):
     used = matched = not_found = errors = mismatched = 0
     status, note = "ok", None
-    if hasattr(provider, "lookup_many"):
-        for i in range(0, len(todo), BATCH):
-            chunk = todo[i:i + BATCH]
-            try:
-                results = provider.lookup_many(chunk)
-            except ProviderError as ex:
-                status, note = "failed", str(ex)
-                break
-            for p, res in zip(chunk, results):
-                kind = record_one(db, provider, p, res, run_id)
-                matched += kind == "matched"; not_found += kind == "not_found"; mismatched += kind == "mismatch"; errors += kind == "error"
-        return used, matched, not_found, errors, mismatched, status, note
     for p in todo:
         if used + provider.credits_per_lookup > credit_cap:
             status, note = "capped", "stopped before exceeding the credit cap"
@@ -262,23 +247,26 @@ def queue_run(db: Database, provider: Provider, cid: int, lead_cap: int, user: s
     run_id = db.insert("enrichment_runs", {"campaign_id": cid, "provider": provider.name, "status": "queued", "estimated_credits": 0,
                                            "credit_cap": 0, "lead_cap": lead_cap, "created_by": user, "started": now_iso(),
                                            "skipped": sum(e["skipped"].values()), "queue": json.dumps(todo),
-                                           "note": "waiting for the LeadDeck Helper on your PC" if todo else "nobody to look up"})
+                                           "note": "waiting for your LeadDeck extension" if todo else "nobody to look up"})
     if not todo:
         db.update("enrichment_runs", run_id, {"status": "ok", "finished": now_iso()})
     return db.one("SELECT * FROM enrichment_runs WHERE id=?", (run_id,))
 
 
-def claim_next(db: Database) -> dict | None:
+def claim_next(db: Database, owner: str | None = None) -> dict | None:
     """Give the helper the oldest queued run (and fail helper runs that stopped reporting)."""
     import json
     from datetime import datetime, timedelta, timezone
     cutoff = (datetime.now(timezone.utc) - timedelta(minutes=HELPER_STALE_MIN)).isoformat(timespec="seconds")
-    db.execute("UPDATE enrichment_runs SET status='failed', finished=?, note='the helper stopped reporting' "
+    db.execute("UPDATE enrichment_runs SET status='failed', finished=?, note='the browser extension stopped reporting' "
                "WHERE status='running' AND queue IS NOT NULL AND COALESCE(progress_at, started) < ?", (now_iso(), cutoff))
-    run = db.one("SELECT * FROM enrichment_runs WHERE status='queued' AND queue IS NOT NULL ORDER BY id LIMIT 1")
+    if owner is None:
+        run = db.one("SELECT * FROM enrichment_runs WHERE status='queued' AND queue IS NOT NULL ORDER BY id LIMIT 1")
+    else:
+        run = db.one("SELECT * FROM enrichment_runs WHERE status='queued' AND queue IS NOT NULL AND created_by=? ORDER BY id LIMIT 1", (owner,))
     if not run:
         return None
-    db.update("enrichment_runs", run["id"], {"status": "running", "progress_at": now_iso(), "note": "the helper is looking people up"})
+    db.update("enrichment_runs", run["id"], {"status": "running", "progress_at": now_iso(), "note": "your browser is looking people up"})
     ids = json.loads(run["queue"] or "[]")
     people = {p["id"]: p for p in _people(db, ids)}
     return {"run_id": run["id"], "people": [{k: people[i].get(k) for k in ("id", "full_name", "linkedin_url", "company_name")} for i in ids if i in people]}

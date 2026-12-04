@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "LeadDeck – RocketReach lookups",
+  "version": "1.0.0",
+  "description": "Runs LeadDeck enrichment through your own RocketReach login, in your own browser.",
+  "permissions": ["storage", "scripting", "alarms", "tabs"],
+  "host_permissions": ["https://rocketreach.co/*"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "background": {"service_worker": "background.js"},
+  "action": {"default_title": "LeadDeck", "default_popup": "popup.html"}
+}

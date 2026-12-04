@@ -1,0 +1,28 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+  body { font: 13px system-ui, sans-serif; width: 300px; margin: 14px; color: #1f2937; }
+  h1 { font-size: 15px; margin: 0 0 10px; }
+  label { display: block; margin: 8px 0 3px; color: #4b5563; }
+  input { width: 100%; box-sizing: border-box; padding: 7px 8px; border: 1px solid #d1d5db; border-radius: 6px; }
+  button { margin-top: 12px; padding: 8px 12px; border: 0; border-radius: 6px; background: #6d4aff; color: #fff; font-weight: 600; cursor: pointer; }
+  button.ghost { background: #fff; color: #374151; border: 1px solid #d1d5db; }
+  .mut { color: #6b7280; font-size: 12px; margin-top: 8px; }
+  .ok { color: #047857; } .err { color: #b91c1c; }
+  .hide { display: none; }
+</style></head><body>
+<h1>LeadDeck · RocketReach</h1>
+<div id="out">
+  <label>LeadDeck address</label><input id="url" placeholder="https://your-leaddeck-site">
+  <label>LeadDeck email</label><input id="email" type="email" autocomplete="username">
+  <label>LeadDeck password</label><input id="pw" type="password" autocomplete="current-password">
+  <button id="signin">Sign in</button>
+</div>
+<div id="in" class="hide">
+  <div class="ok" id="who"></div>
+  <div class="mut">Keep this browser logged in to <a href="https://rocketreach.co" target="_blank">rocketreach.co</a>. When you click Run enrichment in LeadDeck, lookups run here with your RocketReach login.</div>
+  <div class="mut" id="last"></div>
+  <button class="ghost" id="signout">Sign out</button>
+</div>
+<div id="msg" class="mut"></div>
+<script src="popup.js"></script>
+</body></html>
