@@ -1,9 +1,12 @@
 // LeadDeck extension: picks up this user's queued enrichment runs from LeadDeck and looks the people up on
-// RocketReach inside this browser, with this user's own RocketReach login. It uses the same calls the
-// RocketReach page makes for "Get Contact Info" (premium lookups; no Person Exports on unlimited plans) and sends
-// RocketReach's profiles to LeadDeck, which saves them with the same code as the paid API.
-const BATCH = 10;          // people per call into the RocketReach tab (keeps each call short)
-const PER_MINUTE = 25;     // RocketReach's own website limit for lookups; never exceeded
+// RocketReach inside this browser, with this user's own RocketReach login, using the calls the RocketReach page
+// makes for "Get Contact Info" (premium lookups; no Person Exports on unlimited plans). RocketReach's profiles go
+// back to LeadDeck, which saves them with the same code as the paid API.
+//
+// The extension is only an engine: every job from LeadDeck carries the current "recipe" (which RocketReach calls to
+// make, their request format, speed limits). Fixes and changes therefore reach every user from the server, with no
+// reinstall. The extension reports its version so LeadDeck can ask for an update when the engine itself changes.
+const VERSION = chrome.runtime.getManifest().version;
 let busy = false;
 
 chrome.runtime.onInstalled.addListener(() => chrome.alarms.create('poll', {periodInMinutes: 0.5}));
@@ -12,17 +15,22 @@ chrome.alarms.onAlarm.addListener(() => pull());
 chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (!m) return;
   if (m.type === 'pull') pull();
-  if (m.type === 'whoami') { chrome.storage.local.get(['url', 'email', 'token']).then(c => reply({email: c.token ? c.email : '', url: c.url || ''})); return true; }
+  if (m.type === 'whoami') { chrome.storage.local.get(['url', 'email', 'token']).then(c => reply({email: c.token ? c.email : '', url: c.url || '', version: VERSION})); return true; }
   if (m.type === 'pair' && m.token) {   // sent by content.js, which runs only on this extension's LeadDeck site
     chrome.storage.local.set({url: m.url, token: m.token, email: m.email, last: ''}).then(() => pull());
   }
 });
 
+// every step has a time limit, so a stuck tab can never hang the extension (LeadDeck then resumes the run)
+const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(what + ' took too long')), ms))]);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
 async function api(path, body) {
   const c = await chrome.storage.local.get(['url', 'token']);
-  if (!c.url || !c.token) throw new Error('not signed in');
-  const r = await withTimeout(fetch(c.url + path, {method: 'POST', headers: {'content-type': 'application/json', 'X-LeadDeck-Token': c.token}, body: JSON.stringify(body || {})}), 60000, 'LeadDeck');
-  if (r.status === 401) { await chrome.storage.local.remove(['token']); throw new Error('signed out of LeadDeck: sign in again in the extension'); }
+  if (!c.url || !c.token) throw new Error('not connected: open LeadDeck in this browser');
+  const r = await withTimeout(fetch(c.url + path, {method: 'POST', headers: {'content-type': 'application/json', 'X-LeadDeck-Token': c.token, 'X-LeadDeck-Ext-Version': VERSION},
+    body: JSON.stringify(body || {})}), 60000, 'LeadDeck');
+  if (r.status === 401) { await chrome.storage.local.remove(['token']); throw new Error('disconnected from LeadDeck: open LeadDeck to reconnect'); }
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(d.error || ('LeadDeck error ' + r.status));
   return d;
@@ -36,47 +44,47 @@ async function pull() {
   busy = true;
   const keepAlive = setInterval(() => chrome.runtime.getPlatformInfo(() => {}), 20000);  // stay awake during a run
   try {
-    for (;;) { const r = await api('/api/ext/next'); if (!r.job) break; await runJob(r.job); }
+    for (;;) { const r = await api('/api/ext/next'); if (!r.job) break; await runJob(r.job, r.engine); }
   } catch (e) { setLast('Error: ' + e.message); }
   finally { clearInterval(keepAlive); busy = false; }
 }
 
-async function rocketReachTab() {
-  const open = await chrome.tabs.query({url: 'https://rocketreach.co/*'});
+async function rocketReachTab(E) {
+  const open = await chrome.tabs.query({url: E.origin + '/*'});
   if (open.length) return {id: open[0].id, created: false};
-  const t = await chrome.tabs.create({url: 'https://rocketreach.co/person', active: false});
+  const t = await chrome.tabs.create({url: E.origin + E.start_page, active: false});
   await new Promise(res => {
     const done = (id, info) => { if (id === t.id && info.status === 'complete') { chrome.tabs.onUpdated.removeListener(done); res(); } };
     chrome.tabs.onUpdated.addListener(done); setTimeout(res, 20000);
   });
   return {id: t.id, created: true};
 }
-// every step has a time limit, so a stuck tab can never hang the extension (LeadDeck then resumes the run)
-const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(what + ' took too long')), ms))]);
 async function inTab(tabId, func, arg) {
   const [r] = await withTimeout(chrome.scripting.executeScript({target: {tabId}, world: 'MAIN', func, args: [arg === undefined ? null : arg]}), 150000, 'RocketReach');
   return r && r.result;
 }
-const cleanLink = u => (u && /linkedin\.com\/in\//.test(u) && !/\/sales\//.test(u)) ? u : '';
 
-async function runJob(job) {
+async function runJob(job, E) {
   const t0 = Date.now(), people = job.people || [];
   let status = 'ok', note = '', tab = null;
   try {
-    tab = await rocketReachTab();
-    const before = await inTab(tab.id, exportsLeft);
+    if (!E) throw new Error('LeadDeck sent no lookup recipe');
+    tab = await rocketReachTab(E);
+    const before = await inTab(tab.id, exportsLeft, E);
     if (before === 'login') {
       status = 'failed'; note = 'Not logged in to RocketReach in this browser: open rocketreach.co, log in, then run again.';
     } else {
-      const jobs = people.map(p => ({key: p.id, link: cleanLink(p.linkedin_url), name: (p.full_name || '').trim(), employer: (p.company_name || '').trim()}));
-      for (let i = 0; i < jobs.length && status === 'ok'; i += BATCH) {
-        const chunk = jobs.filter((j, k) => k >= i && k < i + BATCH);
+      const link = new RegExp(E.link_pattern), skip = new RegExp(E.skip_link_pattern);
+      const jobs = people.map(p => ({key: p.id, link: (p.linkedin_url && link.test(p.linkedin_url) && !skip.test(p.linkedin_url)) ? p.linkedin_url : '',
+        name: (p.full_name || '').trim(), employer: (p.company_name || '').trim()}));
+      for (let i = 0; i < jobs.length && status === 'ok'; i += E.batch) {
+        const chunk = jobs.slice(i, i + E.batch);
         const ready = chunk.filter(j => j.link || (j.name && j.employer));
-        let res = ready.length ? await inTab(tab.id, lookupBatch, {people: ready, conc: 8, perMin: PER_MINUTE, pollMs: 1000, pollMax: 25}) : [];
+        let res = ready.length ? await inTab(tab.id, lookupBatch, {people: ready, E}) : [];
         const slow = res.filter(x => x.error === 'ratelimit');
         if (slow.length) {  // RocketReach asked to slow down: wait for its per-minute window, then retry those once
-          await new Promise(r => setTimeout(r, 20000));
-          const again = await inTab(tab.id, lookupBatch, {people: ready.filter(j => slow.some(s => s.key === j.key)), conc: 4, perMin: PER_MINUTE, pollMs: 1000, pollMax: 25});
+          await sleep(E.retry_wait_ms);
+          const again = await inTab(tab.id, lookupBatch, {people: ready.filter(j => slow.some(s => s.key === j.key)), E: {...E, concurrency: Math.min(4, E.concurrency)}});
           res = res.map(x => again.find(a => a.key === x.key) || x);
         }
         const stop = res.find(x => x.state === 'login' || x.state === 'blocked');
@@ -91,7 +99,7 @@ async function runJob(job) {
         }).filter(it => it.state !== 'login' && it.state !== 'blocked' && it.state !== 'skipped');
         if (items.length) await api('/api/ext/results', {run_id: job.run_id, items});
       }
-      const after = await inTab(tab.id, exportsLeft);
+      const after = await inTab(tab.id, exportsLeft, E);
       note = (note ? note + ' · ' : '') + `${people.length} lead(s) in ${Math.round((Date.now() - t0) / 1000)}s` +
         (typeof before === 'number' && typeof after === 'number' ? `; RocketReach Person Exports ${before} before, ${after} after` : '');
     }
@@ -104,28 +112,27 @@ async function runJob(job) {
 }
 
 // ---------------------------------------------------------------- run inside the RocketReach tab
-// (these two functions are copied into the page, so they must not use anything from this file; the page keeps
-// its security token in the validation_token cookie)
+// These two functions are copied into the page, so they use nothing from this file; E is LeadDeck's recipe.
 
-async function exportsLeft() {
-  const csrf = decodeURIComponent((document.cookie.split('; ').find(c => c.startsWith('validation_token=')) || '').split('=')[1] || '');
+async function exportsLeft(E) {
+  const csrf = decodeURIComponent((document.cookie.split('; ').find(c => c.startsWith(E.csrf_cookie + '=')) || '').split('=')[1] || '');
   try {
-    const r = await fetch('/v1/user/balance/', {headers: {'x-csrftoken': csrf}, credentials: 'include'});
+    const r = await fetch(E.balance_path, {headers: {[E.csrf_header]: csrf}, credentials: 'include'});
     if (r.status === 401 || r.status === 403 || /\/login/.test(r.url)) return 'login';
     const b = await r.json();
-    return b && b.credits && b.credits['9'] ? b.credits['9'].remaining : null;
+    return b && b.credits && b.credits[E.exports_credit] ? b.credits[E.exports_credit].remaining : null;
   } catch (e) { return null; }
 }
 
-async function lookupBatch({people, conc, perMin, pollMs, pollMax}) {
-  const csrf = decodeURIComponent((document.cookie.split('; ').find(c => c.startsWith('validation_token=')) || '').split('=')[1] || '');
-  const H = {'content-type': 'application/json', 'x-csrftoken': csrf};
+async function lookupBatch({people, E}) {
+  const csrf = decodeURIComponent((document.cookie.split('; ').find(c => c.startsWith(E.csrf_cookie + '=')) || '').split('=')[1] || '');
+  const H = {'content-type': 'application/json', [E.csrf_header]: csrf};
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const stamps = window.__leaddeckStamps = window.__leaddeckStamps || [];   // shared across batches in this tab
-  async function slot() {
+  async function slot() {                                                   // never more than E.per_minute lookups a minute
     for (;;) {
       const now = Date.now(); while (stamps.length && now - stamps[0] > 60000) stamps.shift();
-      if (stamps.length < perMin) { stamps.push(now); return; }
+      if (stamps.length < E.per_minute) { stamps.push(now); return; }
       await sleep(60000 - (now - stamps[0]) + 50);
     }
   }
@@ -141,32 +148,27 @@ async function lookupBatch({people, conc, perMin, pollMs, pollMax}) {
     }
     throw {kind: 'ratelimit'};
   }
-  // the full search body the RocketReach page sends (a shorter body gets HTTP 500 for link searches)
-  const base = {pageSize: 10, start: 1, search_events_session_id: crypto.randomUUID(), name: '', id: [], geo: [], current_title: [],
-    normalized_title: [], department: [], management_levels: [], skills: [], health_specialization: [], health_npi: '', health_license: '',
-    health_credentials: [], employer: [], company_geo: [], company_intent: [], company_competitors: [], company_id: [],
-    company_news_timestamp: [], company_industry: [], company_industry_keywords: [], company_sic_code: [], company_naics_code: [],
-    job_change_signal: [], company_news_signal: [], company_job_posting_signal: [], contact_method: '', email_grade: '', phone_grade: '',
-    major: [], school: [], degree: [], contact_info: '', link: '', keyword: '', exclude_contacts: false, limit_to_contacts: false};
+  const base = {...E.search_base, search_events_session_id: crypto.randomUUID()};
+  const profileUrl = id => E.profile_path.replace('{id}', id);
   async function one(p) {
     try {
       let found = null;
-      if (p.link) found = ((await call('POST', '/v2/services/search/person', {...base, link: p.link})).people || [])[0] || null;
+      if (p.link) found = ((await call('POST', E.search_path, {...base, [E.search_link_field]: p.link})).people || [])[0] || null;
       if (!found && p.name) {   // same as the API: no public LinkedIn link -> name + current employer
-        const list = (await call('POST', '/v2/services/search/person', {...base, name: p.name})).people || [];
+        const list = (await call('POST', E.search_path, {...base, [E.search_name_field]: p.name})).people || [];
         const want = (p.employer || '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 2);
         found = list.find(x => want.some(w => (x.current_employer || '').toLowerCase().includes(w))) || (list.length === 1 ? list[0] : null);
       }
       if (!found) return {key: p.key, state: 'none'};
       let prof = null;
-      if (found.has_pii) prof = (await call('GET', '/v1/profiles/' + found.id + '?pii=true&poll=true'))[0];
+      if (found.has_pii) prof = (await call('GET', profileUrl(found.id)))[0];
       if (!prof || prof.status !== 'complete') {
         await slot();
-        await call('POST', '/v1/profileList/-1/lookup', {profile_ids: [found.id], tag_ids: []});   // = "Get Contact Info"
-        for (let i = 0; i < pollMax; i++) {
-          prof = (await call('GET', '/v1/profiles/' + found.id + '?pii=true&poll=true'))[0];
+        await call('POST', E.lookup_path, {...E.lookup_extra, [E.lookup_ids_field]: [found.id]});   // = "Get Contact Info"
+        for (let i = 0; i < E.poll_max; i++) {
+          prof = (await call('GET', profileUrl(found.id)))[0];
           if (prof && (prof.status === 'complete' || prof.status === 'failed')) break;
-          await sleep(pollMs);
+          await sleep(E.poll_ms);
         }
       }
       return {key: p.key, state: prof && prof.status === 'complete' ? 'ok' : 'error', profile: prof, error: prof ? '' : 'no profile'};
@@ -182,6 +184,6 @@ async function lookupBatch({people, conc, perMin, pollMs, pollMax}) {
       if (out[i].state === 'login' || out[i].state === 'blocked') stop = true;
     }
   }
-  await Promise.all(Array.from({length: Math.min(conc, people.length)}, worker));
+  await Promise.all(Array.from({length: Math.min(E.concurrency, people.length)}, worker));
   return out.map((x, i) => x || {key: people[i].key, state: 'skipped'});
 }

@@ -6,6 +6,7 @@ from app.providers.rocketreach import RocketReach, parse_profile, parse_web_prof
 from app.web import create_app
 from tests.test_phase2 import mkcamp, mkperson
 from tests.test_web import Client, PW, routes
+from app.rocketreach_routes import EXTENSION_VERSION as EXT_V
 
 # a RocketReach profile as the website returns it (same format as the paid API, plus office_phones)
 PROFILE = {"id": 1, "status": "complete", "name": "Asha Rao", "current_employer": "Globex", "current_title": "Talent Lead",
@@ -87,7 +88,7 @@ def test_extension_signs_in_and_only_handles_its_own_users_runs():
     r = ana.post(f"/api/campaigns/{cid}/enrich", json={"confirm": True, "lead_cap": 5})
     assert r.status_code == 202 and r.get_json()["status"] == "queued"
     ben_tok = ben.post("/api/ext/pair").get_json()["token"]
-    H = lambda t: {"X-LeadDeck-Token": t}
+    H = lambda t: {"X-LeadDeck-Token": t, "X-LeadDeck-Ext-Version": EXT_V}
     assert ext.post("/api/ext/next", headers=H(ben_tok)).get_json()["job"] is None     # ben's browser never gets ana's run
     job = ext.post("/api/ext/next", headers=H(tok)).get_json()["job"]
     assert [p["id"] for p in job["people"]] == [a, b]
@@ -139,7 +140,7 @@ def test_a_run_the_browser_stopped_is_resumed_without_repeating_people():
     a, b = mkperson(db, "Asha Rao", "https://www.linkedin.com/in/asha", "Globex"), mkperson(db, "Ravi K", "https://www.linkedin.com/in/ravi", "Initech")
     cid = mkcamp(db, [a, b])
     ana.post(f"/api/campaigns/{cid}/enrich", json={"confirm": True, "lead_cap": 5})
-    ext, H = app.test_client(), {"X-LeadDeck-Token": tok}
+    ext, H = app.test_client(), {"X-LeadDeck-Token": tok, "X-LeadDeck-Ext-Version": EXT_V}
     job = ext.post("/api/ext/next", headers=H).get_json()["job"]
     ext.post("/api/ext/results", json={"run_id": job["run_id"], "items": [{"person_id": a, "state": "ok", "profile": PROFILE}]}, headers=H)
     assert ext.post("/api/ext/next", headers=H).get_json()["job"] is None             # still running: not handed out twice
@@ -148,3 +149,21 @@ def test_a_run_the_browser_stopped_is_resumed_without_repeating_people():
     db.execute("UPDATE enrichment_runs SET progress_at=? WHERE id=?", (quiet, job["run_id"]))   # the browser went quiet 5 min ago
     again = ext.post("/api/ext/next", headers=H).get_json()["job"]
     assert again["run_id"] == job["run_id"] and [p["id"] for p in again["people"]] == [b]   # resumes with who is left
+
+
+def test_jobs_carry_the_lookup_recipe_and_old_extensions_are_asked_to_update():
+    from app.rocketreach_routes import ENGINE, EXTENSION_VERSION
+    app, db, ana, *_ = setup()
+    put(ana, "/api/me/rocketreach", {"method": "extension"})
+    tok = ana.post("/api/ext/pair").get_json()["token"]
+    cid = mkcamp(db, [mkperson(db, "Asha Rao", "https://www.linkedin.com/in/asha", "Globex")])
+    ana.post(f"/api/campaigns/{cid}/enrich", json={"confirm": True, "lead_cap": 5})
+    ext = app.test_client()
+    old = ext.post("/api/ext/next", headers={"X-LeadDeck-Token": tok, "X-LeadDeck-Ext-Version": "1.1.0"}).get_json()
+    assert old["job"] is None and old["update_required"] is True                      # run stays queued, not lost
+    me = ana.get("/api/me/rocketreach").get_json()
+    assert me["extension_outdated"] is True and me["extension_version"] == "1.1.0" and me["extension_latest"] == EXTENSION_VERSION
+    assert ana.get("/api/enrich/config").get_json()["extension_outdated"] is True
+    new = ext.post("/api/ext/next", headers={"X-LeadDeck-Token": tok, "X-LeadDeck-Ext-Version": EXTENSION_VERSION}).get_json()
+    assert new["job"] and new["engine"] == ENGINE                                     # the recipe comes from the server
+    assert ana.get("/api/me/rocketreach").get_json()["extension_outdated"] is False
