@@ -400,7 +400,7 @@ const LD = (() => {
         } catch (er) { msg(out, er.message); }
       } }, 'Run enrichment');
       const enrichCard = el('div', { class: 'card' }, el('h3', { style: 'margin-top:0' }, 'Enrich contacts (' + cfg.provider + ')'),
-        el('div', { class: 'mut' }, !cfg.configured ? 'RocketReach is not connected: an admin can add the API key on the Sync page. You can still preview.' : cfg.unlimited ? 'API key found. Unlimited lookups on your plan: no credits are used. Run Preview first to see who will be looked up.' : 'API key found. Always run Estimate first; the run stops before it passes the credit cap.'),
+        el('div', { class: 'mut' }, cfg.method === 'website' ? (cfg.configured ? 'Using the RocketReach website: an Edge window opens on this PC and looks up each LinkedIn URL (about 5–10 seconds per lead). Leads without a LinkedIn URL are skipped.' : 'RocketReach website method is selected but not available here. An admin can switch back to the API on the Sync page.') : !cfg.configured ? 'RocketReach is not connected: an admin can add the API key on the Sync page. You can still preview.' : cfg.unlimited ? 'API key found. Unlimited lookups on your plan: no credits are used. Run Preview first to see who will be looked up.' : 'API key found. Always run Estimate first; the run stops before it passes the credit cap.'),
         el('div', { class: 'row', style: 'margin-top:8px' }, cfg.unlimited ? null : el('label', {}, 'Credit cap ', creditCap), el('label', {}, cfg.unlimited ? 'Leads per run ' : 'Lead cap ', leadCap), estBtn, runBtn), out, el('div', { style: 'margin-top:10px' }, runs));
       detail.replaceChildren(enrichCard, el('div', { class: 'card' }, el('div', { class: 'row' }, el('h2', { style: 'margin:0' }, c.name), el('span', { class: 'mut' }, c.lead_count + ' leads'), el('span', { style: 'flex:1' }),
         el('a', { class: 'btn ghost', href: '/api/campaigns/' + id + '/export.csv' }, 'Export CSV'), el('a', { class: 'btn ghost', href: '/api/campaigns/' + id + '/export.xlsx' }, 'Export Excel')),
@@ -507,6 +507,18 @@ const LD = (() => {
       const remove = s.source === 'saved' ? el('button', { class: 'ghost', onclick: async () => { if (!confirm('Remove the saved RocketReach key?')) return; try { render(await api('/api/settings/rocketreach/key', { method: 'DELETE' })); toast('Key removed'); } catch (x) { msg(out, x.message); } } }, 'Remove') : null;
       unl.onchange = () => save({ unlimited: unl.checked }, 'Saved');
       lt.onchange = () => save({ lookup_type: lt.value }, 'Saved');
+      const radio = (v, text) => { const r = el('input', { type: 'radio', name: 'rrmethod', value: v }); r.checked = s.method === v; if (v === 'website' && !s.website_available) r.disabled = true; r.onchange = () => save({ method: v }, v === 'website' ? 'Run enrichment now uses the RocketReach website' : 'Run enrichment now uses the API'); return el('label', { style: 'margin-right:16px' }, r, ' ' + text); };
+      const wl = s.website_login || {}, wbox = el('div');
+      const loginBtn = el('button', { class: 'ghost', disabled: !s.website_available || wl.status === 'waiting', onclick: ev => busy(ev.currentTarget, async () => {
+        try { const r = await api('/api/settings/rocketreach/web-login', { method: 'POST' }); msg(wbox, r.message, r.status !== 'failed');
+          const poll = setInterval(async () => { try { const x = await api('/api/settings/rocketreach/web-login'); msg(wbox, x.message, x.status !== 'failed'); if (x.status !== 'waiting') clearInterval(poll); } catch (e) { clearInterval(poll); } }, 3000);
+        } catch (x) { msg(wbox, x.message); } }) }, 'Log in to RocketReach website');
+      const webSection = el('div', { style: 'margin-top:12px;padding-top:10px;border-top:1px solid var(--line, #e5e7eb)' },
+        el('div', { class: 'row' }, el('b', {}, 'Look up through'), radio('api', 'API (recommended, works everywhere)'), radio('website', 'RocketReach website (this PC only)')),
+        s.website_available
+          ? el('div', { class: 'mut', style: 'margin-top:6px' }, 'Website method: an Edge window opens during Run enrichment, searches each LinkedIn URL, waits 4–8 seconds between people, and stops on a login or bot-check page. Log in once below; the session is remembered.')
+          : el('div', { class: 'mut', style: 'margin-top:6px' }, 'Website method unavailable here: ' + s.website_reason),
+        el('div', { class: 'row', style: 'margin-top:8px' }, loginBtn), wbox);
       const status = s.needs_reentry ? el('span', { class: 'tag bad' }, 'Key needs to be entered again (SECRET_KEY changed)')
         : s.configured ? el('span', { class: 'tag cand' }, 'Connected · ' + s.masked + (s.source === 'environment' ? ' (from server settings)' : ''))
         : el('span', { class: 'tag' }, 'Not connected');
@@ -514,7 +526,7 @@ const LD = (() => {
         el('div', { class: 'mut', style: 'margin:-4px 0 10px' }, 'Used by Run enrichment on the Campaigns page. The key is stored encrypted and never shown in full. Find it in RocketReach → Account → API Usage & Settings.'),
         el('div', { class: 'row' }, status),
         el('div', { class: 'row', style: 'margin-top:10px' }, keyIn, saveKey, test, remove),
-        el('div', { class: 'row', style: 'margin-top:10px' }, el('label', {}, unl, ' Unlimited lookups plan (no credits counted)'), el('label', {}, 'Lookup type ', lt)), out);
+        el('div', { class: 'row', style: 'margin-top:10px' }, el('label', {}, unl, ' Unlimited lookups plan (no credits counted)'), el('label', {}, 'Lookup type ', lt)), webSection, out);
     }
     try { await render(await api('/api/settings/rocketreach')); } catch (x) { card.replaceChildren(el('div', { class: 'mut' }, x.message)); }
     return card;

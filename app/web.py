@@ -17,6 +17,7 @@ from app.exporter import build_csv, build_xlsx
 from app.importer import import_export_file
 from app.providers.base import ProviderError
 from app.providers.rocketreach import RocketReach
+from app.providers import rocketreach_web as RW
 from app.sync import SyncBusy, mark_stale_runs, run_all, run_sync, default_http_get
 
 STATIC = Path(__file__).parent / "static"
@@ -46,7 +47,7 @@ def check_tool_health(key: str, name: str, url: str) -> dict:
         return {**base, "status": "OFFLINE", "error": str(e), "latency_ms": int((time.time() - t0) * 1000)}
 
 
-def create_app(settings: Settings | None = None, db: Database | None = None, http_get=None, health_fn=None, provider=None) -> Flask:
+def create_app(settings: Settings | None = None, db: Database | None = None, http_get=None, health_fn=None, provider=None, web_provider=None) -> Flask:
     settings = settings or get_settings()
     weak = (not settings.secret_key) or settings.secret_key.lower().startswith("change-me")
     if weak and not settings.testing:
@@ -73,6 +74,15 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
         return {"api_key": key or settings.rocketreach_api_key, "saved": bool(key), "unreadable": unreadable,
                 "unlimited": settings.rocketreach_unlimited if unl is None else unl == "1",
                 "lookup_type": settings.rocketreach_lookup_type if lt is None else lt}
+
+    web_provider = web_provider or RW.RocketReachWeb()
+
+    def rr_method() -> str:
+        return "website" if SS.get(db, "rocketreach_method") == "website" else "api"
+
+    def active_provider():
+        """The provider Run enrichment uses: the RocketReach API, or the RocketReach website on this PC."""
+        return web_provider if rr_method() == "website" else provider
 
     def apply_rr_settings():
         if isinstance(provider, RocketReach):
@@ -214,7 +224,9 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
     # ------------------------------------------------- RocketReach settings (admin)
     def rr_view():
         s = rr_settings()
-        return {"configured": bool(s["api_key"]), "source": "saved" if s["saved"] else ("environment" if s["api_key"] else None),
+        ok, why = RW.available()
+        return {"method": rr_method(), "website_available": ok, "website_reason": why, "website_login": RW.login_status(),
+                "configured": bool(s["api_key"]), "source": "saved" if s["saved"] else ("environment" if s["api_key"] else None),
                 "masked": SS.mask(s["api_key"]), "needs_reentry": s["unreadable"] and not s["api_key"],
                 "unlimited": s["unlimited"], "lookup_type": s["lookup_type"]}
 
@@ -235,6 +247,10 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
             SS.put_secret(db, app.secret_key, "rocketreach_api_key", key, user)
         if "unlimited" in b:
             SS.put(db, "rocketreach_unlimited", "1" if b["unlimited"] else "0", user)
+        if "method" in b:
+            if b["method"] not in ("api", "website"):
+                return jsonify(error="method must be api or website"), 400
+            SS.put(db, "rocketreach_method", b["method"], user)
         if "lookup_type" in b:
             lt = str(b["lookup_type"] or "").strip()
             if lt not in ("premium", "phone", ""):
@@ -249,6 +265,16 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
         SS.delete(db, "rocketreach_api_key")
         apply_rr_settings()
         return jsonify(rr_view())
+
+    @app.post("/api/settings/rocketreach/web-login")
+    @admin_required
+    def rr_web_login():
+        return jsonify(RW.start_login_window())
+
+    @app.get("/api/settings/rocketreach/web-login")
+    @admin_required
+    def rr_web_login_status():
+        return jsonify(RW.login_status())
 
     @app.post("/api/settings/rocketreach/test")
     @admin_required
@@ -453,7 +479,8 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
     @app.get("/api/enrich/config")
     @login_required
     def enrich_config():
-        return jsonify(provider=provider.name, configured=provider.configured(), unlimited=not provider.credits_per_lookup,
+        prov = active_provider()
+        return jsonify(provider=prov.name, method=rr_method(), configured=prov.configured(), unlimited=not prov.credits_per_lookup,
                        default_credit_cap=settings.enrich_credit_cap, default_lead_cap=settings.enrich_lead_cap)
 
     @app.post("/api/campaigns/<int:cid>/enrich/estimate")
@@ -462,7 +489,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
         campaign_or_404(cid)
         b = request.get_json(silent=True) or {}
         try:
-            return jsonify(E.estimate(db, cid, provider, int_body(b, "lead_cap", settings.enrich_lead_cap), *ids_from(b)))
+            return jsonify(E.estimate(db, cid, active_provider(), int_body(b, "lead_cap", settings.enrich_lead_cap), *ids_from(b)))
         except ValueError as e:
             return jsonify(error=str(e)), 400
 
@@ -481,7 +508,10 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
             pids, include_done = ids_from(b)
         except ValueError as e:
             return jsonify(error=str(e)), 400
-        if not provider.configured():
+        prov = active_provider()
+        if not prov.configured():
+            if prov is web_provider:
+                return jsonify(error=RW.available()[1] or "The RocketReach website method is not available here."), 400
             return jsonify(error="RocketReach is not connected. An admin can add the API key on the Sync page."), 400
         if credit_cap < 1 or lead_cap < 1:
             return jsonify(error="credit_cap and lead_cap must be at least 1"), 400
@@ -491,7 +521,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
 
         def work():
             try:
-                return E.run_enrichment(db, provider, cid, credit_cap, lead_cap, user, pids, include_done)
+                return E.run_enrichment(db, prov, cid, credit_cap, lead_cap, user, pids, include_done)
             except ProviderError as ex:
                 return {"status": "failed", "note": str(ex)}
             finally:
