@@ -524,11 +524,11 @@ const LD = (() => {
           el('li', {}, 'Open chrome://extensions (or edge://extensions), turn on Developer mode, click Load unpacked and pick the unzipped leaddeck-extension folder.'),
           el('li', {}, 'Click the LeadDeck icon in the toolbar and sign in with your LeadDeck email and password (address: ' + location.origin + ').'),
           el('li', {}, 'Stay logged in to rocketreach.co in the same browser. Run enrichment then does the lookups there, with your RocketReach login.')));
-      card.replaceChildren(el('h3', { style: 'margin-top:0' }, 'My RocketReach'),
+      card.replaceChildren(...[el('h3', { style: 'margin-top:0' }, 'My RocketReach'),
         el('div', { class: 'mut', style: 'margin:-4px 0 10px' }, 'How Run enrichment looks people up for you (' + me.email + ').'),
         radio('api', 'My RocketReach API key', 'Works everywhere. Each person found uses one of your RocketReach Person Exports.'), s.method === 'api' ? apiBox : null,
         radio('extension', 'LeadDeck browser extension (free)', 'Uses your own RocketReach login in your browser. No Person Exports on plans with unlimited lookups; about 25 people a minute.'), s.method === 'extension' ? extBox : null,
-        out);
+        out].filter(Boolean));  // replaceChildren would print an empty slot as the text "null"
     }
     try { await render(await api('/api/me/rocketreach')); } catch (x) { card.replaceChildren(el('div', { class: 'mut' }, x.message)); }
     return card;
