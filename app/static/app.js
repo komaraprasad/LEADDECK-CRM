@@ -378,7 +378,7 @@ const LD = (() => {
         const d = await api('/api/enrich/runs?campaign_id=' + id);
         runs.replaceChildren(d.items.length ? tscroll(el('table', {}, el('thead', {}, el('tr', {}, ...['Started', 'Status', 'Found', 'Not found', 'Errors', 'Credits', 'Note'].map(h => el('th', {}, h)))),
           el('tbody', {}, ...d.items.slice(0, 5).map(r => el('tr', {}, el('td', { class: 'nw' }, when(r.started)), el('td', {}, el('span', { class: 'tag ' + (r.status === 'ok' ? 'cand' : r.status === 'failed' ? 'bad' : r.status === 'running' ? 'live' : '') }, r.status)),
-            el('td', {}, r.matched), el('td', {}, r.not_found), el('td', {}, r.errors), el('td', { class: 'nw' }, r.credits_used + ' / cap ' + r.credit_cap), el('td', {}, r.note || '')))))) : el('div', { class: 'mut' }, 'No enrichment runs yet.'));
+            el('td', {}, r.matched), el('td', {}, r.not_found), el('td', {}, r.errors), el('td', { class: 'nw' }, cfg.unlimited ? String(r.credits_used) : r.credits_used + ' / cap ' + r.credit_cap), el('td', {}, r.note || '')))))) : el('div', { class: 'mut' }, 'No enrichment runs yet.'));
         return d.items[0];
       }
       const estBtn = el('button', { class: 'ghost', onclick: e => busy(e.currentTarget, async () => {
@@ -386,12 +386,12 @@ const LD = (() => {
           const e = await api('/api/campaigns/' + id + '/enrich/estimate', { method: 'POST', json: { lead_cap: +leadCap.value } });
           const sk = Object.entries(e.skipped).filter(([, n]) => n).map(([k, n]) => n + ' ' + k.replace(/_/g, ' ')).join(', ') || 'none';
           const lookups = Math.min(e.would_look_up, +leadCap.value || e.would_look_up);
-          msg(out, `Would look up ${e.would_look_up} of ${e.campaign_leads} leads. Estimated cost: ${e.estimated_credits} credits (hard cap ${creditCap.value}). Skipped: ${sk}.` + (e.configured ? '' : ' API key is not set on the server, so a run is not possible yet.'), e.configured);
+          msg(out, `Would look up ${e.would_look_up} of ${e.campaign_leads} leads. ` + (cfg.unlimited ? 'No credits: your RocketReach plan has unlimited lookups.' : `Estimated cost: ${e.estimated_credits} credits (hard cap ${creditCap.value}).`) + ` Skipped: ${sk}.` + (e.configured ? '' : ' API key is not set on the server, so a run is not possible yet.'), e.configured);
           runBtn.disabled = !e.configured || !lookups;
         } catch (er) { msg(out, er.message); }
-      }) }, 'Estimate cost');
+      }) }, cfg.unlimited ? 'Preview' : 'Estimate cost');
       const runBtn = el('button', { disabled: true, onclick: async () => {
-        if (!confirm('Spend up to ' + creditCap.value + ' credits on up to ' + leadCap.value + ' leads? This uses your RocketReach credits.')) return;
+        if (!confirm(cfg.unlimited ? 'Look up to ' + leadCap.value + ' leads on RocketReach? Your plan has unlimited lookups, so no credits are used.' : 'Spend up to ' + creditCap.value + ' credits on up to ' + leadCap.value + ' leads? This uses your RocketReach credits.')) return;
         try {
           await api('/api/campaigns/' + id + '/enrich', { method: 'POST', json: { confirm: true, credit_cap: +creditCap.value, lead_cap: +leadCap.value } });
           msg(out, 'Enrichment started. Results appear below; you can leave this page.', true);
@@ -400,15 +400,15 @@ const LD = (() => {
         } catch (er) { msg(out, er.message); }
       } }, 'Run enrichment');
       const enrichCard = el('div', { class: 'card' }, el('h3', { style: 'margin-top:0' }, 'Enrich contacts (' + cfg.provider + ')'),
-        el('div', { class: 'mut' }, cfg.configured ? 'API key found. Always run Estimate first; the run stops before it passes the credit cap.' : 'API key not set: add ROCKETREACH_API_KEY to .env and restart. You can still estimate.'),
-        el('div', { class: 'row', style: 'margin-top:8px' }, el('label', {}, 'Credit cap ', creditCap), el('label', {}, 'Lead cap ', leadCap), estBtn, runBtn), out, el('div', { style: 'margin-top:10px' }, runs));
+        el('div', { class: 'mut' }, !cfg.configured ? 'API key not set: add ROCKETREACH_API_KEY to .env and restart. You can still preview.' : cfg.unlimited ? 'API key found. Unlimited lookups on your plan: no credits are used. Run Preview first to see who will be looked up.' : 'API key found. Always run Estimate first; the run stops before it passes the credit cap.'),
+        el('div', { class: 'row', style: 'margin-top:8px' }, cfg.unlimited ? null : el('label', {}, 'Credit cap ', creditCap), el('label', {}, cfg.unlimited ? 'Leads per run ' : 'Lead cap ', leadCap), estBtn, runBtn), out, el('div', { style: 'margin-top:10px' }, runs));
       detail.replaceChildren(enrichCard, el('div', { class: 'card' }, el('div', { class: 'row' }, el('h2', { style: 'margin:0' }, c.name), el('span', { class: 'mut' }, c.lead_count + ' leads'), el('span', { style: 'flex:1' }),
         el('a', { class: 'btn ghost', href: '/api/campaigns/' + id + '/export.csv' }, 'Export CSV'), el('a', { class: 'btn ghost', href: '/api/campaigns/' + id + '/export.xlsx' }, 'Export Excel')),
         el('div', { class: 'tscroll', style: 'margin-top:10px' }, el('table', {}, el('thead', {}, el('tr', {}, ...['Name', 'Title', 'Company', 'Email', 'Email status', 'Phone', 'Type', ''].map(h => el('th', {}, h)))),
           el('tbody', {}, ...c.leads.map(r => el('tr', {}, el('td', {}, nameNode(r, ''), r.do_not_contact ? el('span', { class: 'tag bad', style: 'margin-left:6px' }, 'do not contact') : null), el('td', {}, r.title || r.headline || ''), el('td', {}, r.company_name || ''), el('td', {}, r.email || ''), el('td', {}, statusTag(r)), el('td', {}, r.phone || '', r.company_phone && !r.phone ? el('div', { class: 'mut' }, 'company: ' + r.company_phone) : null), el('td', {}, typeTag(r.lead_type)),
             el('td', {}, el('div', { class: 'row' },
               el('button', { class: 'ghost', onclick: safe(async () => { if (!confirm('Remove ' + (nameOf(r) || 'this lead') + ' from ' + c.name + '? The lead itself is kept.')) return; await api('/api/campaigns/' + id + '/leads/' + r.id, { method: 'DELETE' }); toast('Removed from ' + c.name); open(id); loadList(); }) }, 'Remove'),
-              el('button', { class: 'ghost', title: 'Look this person up again (uses up to 1 credit)', onclick: async () => { if (!cfg.configured || !confirm('Look up ' + (nameOf(r) || 'this person') + ' again? This can use 1 credit.')) return; try { await api('/api/campaigns/' + id + '/enrich', { method: 'POST', json: { confirm: true, credit_cap: 1, lead_cap: 1, person_ids: [r.id], include_done: true } }); msg(out, 'Re-check started; refresh in a moment.', true); setTimeout(() => open(id), 6000); } catch (er) { msg(out, er.message); } } }, 'Re-check'),
+              el('button', { class: 'ghost', title: cfg.unlimited ? 'Look this person up again' : 'Look this person up again (uses up to 1 credit)', onclick: async () => { if (!cfg.configured || !confirm('Look up ' + (nameOf(r) || 'this person') + ' again?' + (cfg.unlimited ? '' : ' This can use 1 credit.'))) return; try { await api('/api/campaigns/' + id + '/enrich', { method: 'POST', json: { confirm: true, credit_cap: 1, lead_cap: 1, person_ids: [r.id], include_done: true } }); msg(out, 'Re-check started; refresh in a moment.', true); setTimeout(() => open(id), 6000); } catch (er) { msg(out, er.message); } } }, 'Re-check'),
               el('button', { class: 'ghost', onclick: safe(async () => { await api('/api/leads/' + r.id + '/do-not-contact', { method: 'POST', json: { value: !r.do_not_contact } }); toast(r.do_not_contact ? 'Contact allowed again' : 'Marked do not contact'); open(id); }) }, r.do_not_contact ? 'Allow contact' : 'Do not contact'),
               el('button', { class: 'ghost danger-text', onclick: async () => { if (!confirm('Permanently erase this person and all their data? This cannot be undone.')) return; try { await api('/api/leads/' + r.id, { method: 'DELETE' }); toast('Person erased'); open(id); loadList(); } catch (er) { msg(out, er.message); } } }, 'Erase'))))))))));
       if (scroll) detail.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });

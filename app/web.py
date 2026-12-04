@@ -63,7 +63,8 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
     db.init_schema()
     mark_stale_runs(db)
     db.execute("UPDATE enrichment_runs SET status='failed', note='interrupted by a restart', finished=? WHERE status='running'", (now_iso(),))
-    provider = provider or RocketReach(settings.rocketreach_api_key, lookup_type=settings.rocketreach_lookup_type)
+    provider = provider or RocketReach(settings.rocketreach_api_key, lookup_type=settings.rocketreach_lookup_type,
+                                       unlimited=settings.rocketreach_unlimited)
     from app import crm as _crm
     _crm.backfill(db)
     enrich_lock = threading.Lock()
@@ -389,7 +390,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
     @app.get("/api/enrich/config")
     @login_required
     def enrich_config():
-        return jsonify(provider=provider.name, configured=provider.configured(),
+        return jsonify(provider=provider.name, configured=provider.configured(), unlimited=not provider.credits_per_lookup,
                        default_credit_cap=settings.enrich_credit_cap, default_lead_cap=settings.enrich_lead_cap)
 
     @app.post("/api/campaigns/<int:cid>/enrich/estimate")

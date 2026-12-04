@@ -777,3 +777,14 @@ def test_job_location_kept_after_enrichment_fills_own_location(db):
                                "raw_payload": '{"location": "Hyderabad, Telangana, India", "job_title": "ML Engineer", "job_url": "https://www.linkedin.com/jobs/view/9/"}'})
     r = L.export_rows(db, ids=[a])[0]
     assert (r["location"], r["job_location"], r["hiring_for"]) == ("Hyderabad, TG, IN", "Hyderabad, Telangana, India", "ML Engineer")
+
+
+def test_unlimited_plan_counts_no_credits_and_is_on_by_default():
+    p, _ = rr([(200, json.dumps({"status": "complete", "emails": [{"email": "a@x.com", "smtp_valid": "valid"}]}))])
+    p.unlimited, p.credits_per_lookup = True, 0
+    res = p.lookup({"linkedin_url": "https://www.linkedin.com/in/a"})
+    assert res.status == "matched" and res.credits_used == 0 and p.estimate(50) == 0
+    assert RocketReach("k").credits_per_lookup == 1 and RocketReach("k", unlimited=True).credits_per_lookup == 0
+    from app.config import get_settings
+    assert get_settings({}).rocketreach_unlimited is True
+    assert get_settings({"ROCKETREACH_UNLIMITED": "false"}).rocketreach_unlimited is False
