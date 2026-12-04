@@ -35,6 +35,7 @@ def test_live_site_queues_and_helper_saves_results_like_the_api():
     app, c, token, db, cid, a, b = setup()
     cfg = c.get("/api/enrich/config").get_json()
     assert cfg["helper"] and cfg["configured"] and cfg["helper_online"] is False
+    assert c.post(f"/api/campaigns/{cid}/enrich/estimate", json={}).get_json()["configured"] is True  # Run button enabled
     r = c.post(f"/api/campaigns/{cid}/enrich", json={"confirm": True, "lead_cap": 10})
     assert r.status_code == 202 and r.get_json()["status"] == "queued"
     assert c.post(f"/api/campaigns/{cid}/enrich", json={"confirm": True, "lead_cap": 10}).status_code == 409  # one at a time
