@@ -70,13 +70,13 @@ def test_extension_signs_in_and_only_handles_its_own_users_runs():
     assert ana.post(f"/api/campaigns/{cid}/enrich/estimate", json={}).get_json()["configured"] is False
     assert "Set up the LeadDeck extension" in ana.post(f"/api/campaigns/{cid}/enrich", json={"confirm": True, "lead_cap": 5}).get_json()["error"]
     ext = app.test_client()
-    assert ext.post("/api/ext/login", json={"email": "ana@example.com", "password": "wrong"}).status_code == 401
-    tok = ext.post("/api/ext/login", json={"email": "ana@example.com", "password": "anapass123"}).get_json()["token"]
+    assert app.test_client().post("/api/ext/pair").status_code in (302, 401)            # only a logged-in page can connect it
+    tok = ana.post("/api/ext/pair").get_json()["token"]                                 # ana's LeadDeck page connects her extension
     assert ana.get("/api/me/rocketreach").get_json()["extension_connected"] is True       # set up: no download prompt any more
     assert ana.post(f"/api/campaigns/{cid}/enrich/estimate", json={}).get_json()["configured"] is True
     r = ana.post(f"/api/campaigns/{cid}/enrich", json={"confirm": True, "lead_cap": 5})
     assert r.status_code == 202 and r.get_json()["status"] == "queued"
-    ben_tok = ext.post("/api/ext/login", json={"email": "ben@example.com", "password": "benpass123"}).get_json()["token"]
+    ben_tok = ben.post("/api/ext/pair").get_json()["token"]
     H = lambda t: {"X-LeadDeck-Token": t}
     assert ext.post("/api/ext/next", headers=H(ben_tok)).get_json()["job"] is None     # ben's browser never gets ana's run
     job = ext.post("/api/ext/next", headers=H(tok)).get_json()["job"]
@@ -101,15 +101,18 @@ def test_extension_download_contains_the_extension():
     r = ana.get("/extension.zip")
     names = zipfile.ZipFile(io.BytesIO(r.data)).namelist()
     assert r.status_code == 200 and "manifest.json" in names and "background.js" in names
+    manifest = json.loads(zipfile.ZipFile(io.BytesIO(r.data)).read("manifest.json"))
+    assert manifest["content_scripts"][0]["matches"] == ["http://localhost/*"]             # made for this site only
+    assert "__LEADDECK_ORIGIN__" not in json.dumps(manifest)
     assert app.test_client().get("/extension.zip").status_code in (302, 401)          # login required
 
 
 def test_extension_api_allows_only_extension_origins():
     app, *_ = setup()
     c = app.test_client()
-    r = c.post("/api/ext/login", json={}, headers={"Origin": "chrome-extension://abcdef"})
+    r = c.post("/api/ext/next", json={}, headers={"Origin": "chrome-extension://abcdef"})
     assert r.headers.get("Access-Control-Allow-Origin") == "chrome-extension://abcdef"
-    assert c.post("/api/ext/login", json={}, headers={"Origin": "https://evil.example"}).headers.get("Access-Control-Allow-Origin") is None
+    assert c.post("/api/ext/next", json={}, headers={"Origin": "https://evil.example"}).headers.get("Access-Control-Allow-Origin") is None
     assert c.post("/api/leads", json={}, headers={"Origin": "chrome-extension://abcdef"}).headers.get("Access-Control-Allow-Origin") is None
 
 

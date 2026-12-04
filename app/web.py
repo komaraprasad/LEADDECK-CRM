@@ -205,7 +205,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
         return jsonify(id=uid), 201
 
     from app import rocketreach_routes
-    rr = rocketreach_routes.register(app, db, settings, provider, login_required, admin_required, current_user, limiter)
+    rr = rocketreach_routes.register(app, db, settings, provider, login_required, admin_required, current_user)
 
     # ------------------------------------------------------------- leads
     def filters_from(args):
