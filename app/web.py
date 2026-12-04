@@ -564,7 +564,11 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
         campaign_or_404(cid)
         b = request.get_json(silent=True) or {}
         try:
-            return jsonify(E.estimate(db, cid, active_provider(), int_body(b, "lead_cap", settings.enrich_lead_cap), *ids_from(b)))
+            prov = active_provider()
+            est = E.estimate(db, cid, prov, int_body(b, "lead_cap", settings.enrich_lead_cap), *ids_from(b))
+            if use_helper(prov):
+                est["configured"] = True  # the PC helper does the lookups; a run waits in the queue until it is online
+            return jsonify(est)
         except ValueError as e:
             return jsonify(error=str(e)), 400
 
