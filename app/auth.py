@@ -48,6 +48,24 @@ def seed_admin(db: Database, email: str, password: str) -> bool:
     return True
 
 
+def reset_admin(db: Database, email: str, password: str) -> bool:
+    """Set the first admin's email and password from environment settings (used when ADMIN_RESET=1).
+
+    Idempotent: it does nothing when the admin already has these credentials."""
+    email = (email or "").strip().lower()
+    if not EMAIL_RE.match(email) or len(password or "") < 8:
+        return False
+    a = db.one("SELECT * FROM users WHERE role='admin' ORDER BY id LIMIT 1")
+    if not a:
+        return seed_admin(db, email, password)
+    if a["email"] == email and verify_password(password, a["password_hash"]):
+        return False
+    if db.one("SELECT 1 AS x FROM users WHERE email=? AND id<>?", (email, a["id"])):
+        return False
+    db.update("users", a["id"], {"email": email, "password_hash": hash_password(password)})
+    return True
+
+
 def authenticate(db: Database, email: str, password: str) -> dict | None:
     u = db.one("SELECT * FROM users WHERE email=?", ((email or "").strip().lower(),))
     # verify against a dummy hash when the user is missing, so timing does not reveal valid emails

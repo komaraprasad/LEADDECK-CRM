@@ -94,3 +94,16 @@ def test_rate_limiter():
     r = RateLimiter(limit=5, window=60)
     assert [r.allow("ip") for _ in range(6)] == [True] * 5 + [False]
     assert r.allow("other-ip")
+
+
+def test_reset_admin_changes_existing_admin_login(db):
+    from app.auth import reset_admin
+    seed_admin(db, "old@example.com", "oldsecret1")
+    create_user(db, "member@example.com", "membersecret1")
+    assert reset_admin(db, "New@Example.com", "newsecret12") is True
+    assert authenticate(db, "new@example.com", "newsecret12")["role"] == "admin"
+    assert authenticate(db, "old@example.com", "oldsecret1") is None
+    assert reset_admin(db, "new@example.com", "newsecret12") is False      # already set: no change
+    assert reset_admin(db, "member@example.com", "x" * 10) is False      # email taken by another user
+    assert reset_admin(db, "bad-email", "newsecret12") is False
+    assert reset_admin(db, "new@example.com", "short") is False
