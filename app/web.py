@@ -143,7 +143,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
             return fn(*a, **kw)
         return wrapper
 
-    CSRF_EXEMPT = ("/api/auth/login", "/api/sync/cron", "/api/crm/events", "/api/helper/next", "/api/helper/result", "/api/helper/finish")
+    CSRF_EXEMPT = ("/api/auth/login", "/api/sync/cron", "/api/crm/events", "/api/helper/next", "/api/helper/result", "/api/helper/results", "/api/helper/finish")
 
     @app.before_request
     def csrf_guard():
@@ -337,6 +337,23 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
         except (TypeError, ValueError) as e:
             return jsonify(error=str(e)), 400
         return jsonify(saved=kind)
+
+    @app.post("/api/helper/results")
+    def helper_results_route():
+        """Several results in one request (the helper sends a whole batch at once)."""
+        if not helper_auth():
+            return jsonify(error="helper token missing or wrong"), 401
+        b = request.get_json(silent=True) or {}
+        items = b.get("items") or []
+        if not isinstance(items, list) or len(items) > 100:
+            return jsonify(error="items must be a list of at most 100 results"), 400
+        saved = []
+        for it in items:
+            try:
+                saved.append(E.helper_result(db, web_provider, int(b.get("run_id")), int(it.get("person_id")), result_from(it.get("result") or {})))
+            except (TypeError, ValueError, AttributeError) as e:
+                saved.append("error: " + str(e)[:80])
+        return jsonify(saved=saved)
 
     @app.post("/api/helper/finish")
     def helper_finish_route():

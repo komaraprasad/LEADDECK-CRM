@@ -195,9 +195,24 @@ def run_enrichment(db: Database, provider: Provider, cid: int, credit_cap: int, 
     return db.one("SELECT * FROM enrichment_runs WHERE id=?", (run_id,))
 
 
+BATCH = 25  # people per batch for providers that look several up at once (the website method)
+
+
 def _lookup_all(db: Database, provider: Provider, todo: list[dict], run_id: int, credit_cap: int):
     used = matched = not_found = errors = mismatched = 0
     status, note = "ok", None
+    if hasattr(provider, "lookup_many"):
+        for i in range(0, len(todo), BATCH):
+            chunk = todo[i:i + BATCH]
+            try:
+                results = provider.lookup_many(chunk)
+            except ProviderError as ex:
+                status, note = "failed", str(ex)
+                break
+            for p, res in zip(chunk, results):
+                kind = record_one(db, provider, p, res, run_id)
+                matched += kind == "matched"; not_found += kind == "not_found"; mismatched += kind == "mismatch"; errors += kind == "error"
+        return used, matched, not_found, errors, mismatched, status, note
     for p in todo:
         if used + provider.credits_per_lookup > credit_cap:
             status, note = "capped", "stopped before exceeding the credit cap"
