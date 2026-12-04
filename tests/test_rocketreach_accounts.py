@@ -120,3 +120,19 @@ def test_the_app_defaults_everyone_to_the_free_extension():
     from app.config import get_settings
     assert get_settings({}).rocketreach_default_method == "extension"
     assert get_settings({"ROCKETREACH_DEFAULT_METHOD": "api"}).rocketreach_default_method == "api"
+
+
+def test_a_run_the_browser_stopped_is_resumed_without_repeating_people():
+    app, db, ana, *_ = setup()
+    put(ana, "/api/me/rocketreach", {"method": "extension"})
+    tok = ana.post("/api/ext/pair").get_json()["token"]
+    a, b = mkperson(db, "Asha Rao", "https://www.linkedin.com/in/asha", "Globex"), mkperson(db, "Ravi K", "https://www.linkedin.com/in/ravi", "Initech")
+    cid = mkcamp(db, [a, b])
+    ana.post(f"/api/campaigns/{cid}/enrich", json={"confirm": True, "lead_cap": 5})
+    ext, H = app.test_client(), {"X-LeadDeck-Token": tok}
+    job = ext.post("/api/ext/next", headers=H).get_json()["job"]
+    ext.post("/api/ext/results", json={"run_id": job["run_id"], "items": [{"person_id": a, "state": "ok", "profile": PROFILE}]}, headers=H)
+    assert ext.post("/api/ext/next", headers=H).get_json()["job"] is None             # still running: not handed out twice
+    db.execute("UPDATE enrichment_runs SET progress_at='2000-01-01T00:00:00+00:00' WHERE id=?", (job["run_id"],))   # the browser went quiet
+    again = ext.post("/api/ext/next", headers=H).get_json()["job"]
+    assert again["run_id"] == job["run_id"] and [p["id"] for p in again["people"]] == [b]   # resumes with who is left

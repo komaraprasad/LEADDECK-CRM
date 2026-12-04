@@ -236,7 +236,9 @@ def record_one(db: Database, provider: Provider, p: dict, res: ProviderResult, r
 
 
 # ------------------------------------------------- runs done by the LeadDeck Helper on a PC
-HELPER_STALE_MIN = 15  # a helper run with no progress for this long is marked failed
+HELPER_STALE_MIN = 15  # a browser run with no progress for this long is marked failed
+RESUME_S = 90          # a browser run silent this long is handed back to the same user's extension (it resumes)
+MAX_RUN_MIN = 30       # and a run is never retried for longer than this in total
 
 
 def queue_run(db: Database, provider: Provider, cid: int, lead_cap: int, user: str = "",
@@ -258,16 +260,22 @@ def claim_next(db: Database, owner: str | None = None) -> dict | None:
     import json
     from datetime import datetime, timedelta, timezone
     cutoff = (datetime.now(timezone.utc) - timedelta(minutes=HELPER_STALE_MIN)).isoformat(timespec="seconds")
+    too_old = (datetime.now(timezone.utc) - timedelta(minutes=MAX_RUN_MIN)).isoformat(timespec="seconds")
     db.execute("UPDATE enrichment_runs SET status='failed', finished=?, note='the browser extension stopped reporting' "
-               "WHERE status='running' AND queue IS NOT NULL AND COALESCE(progress_at, started) < ?", (now_iso(), cutoff))
+               "WHERE status='running' AND queue IS NOT NULL AND (COALESCE(progress_at, started) < ? OR started < ?)", (now_iso(), cutoff, too_old))
     if owner is None:
         run = db.one("SELECT * FROM enrichment_runs WHERE status='queued' AND queue IS NOT NULL ORDER BY id LIMIT 1")
     else:
         run = db.one("SELECT * FROM enrichment_runs WHERE status='queued' AND queue IS NOT NULL AND created_by=? ORDER BY id LIMIT 1", (owner,))
+        if not run:  # the browser stopped mid-run (closed, or the extension was paused): give it back and resume
+            silent = (datetime.now(timezone.utc) - timedelta(seconds=RESUME_S)).isoformat(timespec="seconds")
+            run = db.one("SELECT * FROM enrichment_runs WHERE status='running' AND queue IS NOT NULL AND created_by=? "
+                         "AND COALESCE(progress_at, started) < ? ORDER BY id LIMIT 1", (owner, silent))
     if not run:
         return None
     db.update("enrichment_runs", run["id"], {"status": "running", "progress_at": now_iso(), "note": "your browser is looking people up"})
-    ids = json.loads(run["queue"] or "[]")
+    done = {r["person_id"] for r in db.query("SELECT person_id FROM enrichment_items WHERE run_id=?", (run["id"],))}
+    ids = [i for i in json.loads(run["queue"] or "[]") if i not in done]
     people = {p["id"]: p for p in _people(db, ids)}
     return {"run_id": run["id"], "people": [{k: people[i].get(k) for k in ("id", "full_name", "linkedin_url", "company_name")} for i in ids if i in people]}
 
