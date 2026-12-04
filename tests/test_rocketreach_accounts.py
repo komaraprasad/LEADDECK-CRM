@@ -100,7 +100,7 @@ def test_extension_download_contains_the_extension():
     app, db, ana, *_ = setup()
     r = ana.get("/extension.zip")
     names = zipfile.ZipFile(io.BytesIO(r.data)).namelist()
-    assert r.status_code == 200 and "leaddeck-extension/manifest.json" in names and "leaddeck-extension/background.js" in names
+    assert r.status_code == 200 and "manifest.json" in names and "background.js" in names
     assert app.test_client().get("/extension.zip").status_code in (302, 401)          # login required
 
 

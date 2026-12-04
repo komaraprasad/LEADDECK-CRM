@@ -180,7 +180,8 @@ def register(app, db, settings, provider, login_required, admin_required, curren
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
             for f in sorted(EXTENSION_DIR.rglob("*")):
                 if f.is_file():
-                    z.write(f, "leaddeck-extension/" + f.relative_to(EXTENSION_DIR).as_posix())
+                    # files at the top of the zip: Windows "Extract All" then gives one folder with manifest.json in it
+                    z.write(f, f.relative_to(EXTENSION_DIR).as_posix())
         buf.seek(0)
         return send_file(buf, mimetype="application/zip", as_attachment=True, download_name="leaddeck-extension.zip")
 
