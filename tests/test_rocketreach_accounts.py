@@ -133,6 +133,8 @@ def test_a_run_the_browser_stopped_is_resumed_without_repeating_people():
     job = ext.post("/api/ext/next", headers=H).get_json()["job"]
     ext.post("/api/ext/results", json={"run_id": job["run_id"], "items": [{"person_id": a, "state": "ok", "profile": PROFILE}]}, headers=H)
     assert ext.post("/api/ext/next", headers=H).get_json()["job"] is None             # still running: not handed out twice
-    db.execute("UPDATE enrichment_runs SET progress_at='2000-01-01T00:00:00+00:00' WHERE id=?", (job["run_id"],))   # the browser went quiet
+    from datetime import datetime, timedelta, timezone
+    quiet = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat(timespec="seconds")
+    db.execute("UPDATE enrichment_runs SET progress_at=? WHERE id=?", (quiet, job["run_id"]))   # the browser went quiet 5 min ago
     again = ext.post("/api/ext/next", headers=H).get_json()["job"]
     assert again["run_id"] == job["run_id"] and [p["id"] for p in again["people"]] == [b]   # resumes with who is left
