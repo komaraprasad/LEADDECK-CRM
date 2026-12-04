@@ -485,7 +485,6 @@ const LD = (() => {
       el('div', { class: 'card' }, el('h3', { style: 'margin-top:0' }, 'Recent runs'),
         el('div', { class: 'tscroll' }, el('table', {}, el('thead', {}, el('tr', {}, ...['Started', 'Tool', 'Status', 'Counts', 'First error'].map(h => el('th', {}, h)))), hist))));
     main.append(await myRocketReachCard());
-    if (me.role === 'admin') main.append(await rocketReachCard());
     if (me.role === 'admin') {
       const e = el('input', { type: 'email', placeholder: 'new user email' }), p = el('input', { type: 'password', placeholder: 'password (8+ chars)' }), ub = el('div');
       main.append(el('div', { class: 'card' }, el('h3', { style: 'margin-top:0' }, 'Add a user'), el('div', { class: 'mut', style: 'margin:-4px 0 10px' }, 'They sign in with this email and password. To reset a password later, use scripts/manage_user.py.'), el('div', { class: 'row' }, e, p, el('button', { class: 'ghost', onclick: ev => busy(ev.currentTarget, async () => {
@@ -495,69 +494,23 @@ const LD = (() => {
   }
 
 
-  // Every user's own RocketReach: their API key (paid) or the LeadDeck extension with their RocketReach login (free).
+  // Every user connects their own RocketReach through the LeadDeck browser extension (free: no Person Exports).
   async function myRocketReachCard() {
-    const card = el('div', { class: 'card' }), out = el('div');
-    async function render(s) {
-      const save = async (body, okText) => { try { const r = await api('/api/me/rocketreach', { method: 'PUT', json: body }); toast(okText); render(r); } catch (x) { msg(out, x.message); } };
-      const radio = (v, title, sub) => { const r = el('input', { type: 'radio', name: 'mymethod', value: v }); r.checked = s.method === v;
-        r.onchange = () => save({ method: v }, v === 'extension' ? 'Run enrichment now uses your LeadDeck extension' : 'Run enrichment now uses your API key');
-        return el('label', { style: 'display:block;margin:6px 0' }, r, ' ', el('b', {}, title), el('div', { class: 'mut', style: 'margin-left:22px' }, sub)); };
-      // API key
-      const keyIn = el('input', { type: 'password', placeholder: 'paste your RocketReach API key', autocomplete: 'off', style: 'min-width:260px' });
-      const keyStatus = s.needs_reentry ? el('span', { class: 'tag bad' }, 'Key needs to be entered again')
-        : s.has_own_key ? el('span', { class: 'tag cand' }, 'Your key · ' + s.masked)
-        : s.company_key ? el('span', { class: 'tag' }, 'Using the company key') : el('span', { class: 'tag' }, 'No key yet');
-      const apiBox = el('div', { style: 'margin:8px 0 0 22px' }, el('div', { class: 'row' }, keyStatus),
-        el('div', { class: 'row', style: 'margin-top:8px' }, keyIn,
-          el('button', { onclick: ev => busy(ev.currentTarget, async () => { if (!keyIn.value.trim()) return msg(out, 'Paste the API key first.'); await save({ api_key: keyIn.value.trim() }, 'Your RocketReach key is saved'); }) }, s.has_own_key ? 'Replace key' : 'Save key'),
-          el('button', { class: 'ghost', onclick: ev => busy(ev.currentTarget, async () => { try { const r = await api('/api/me/rocketreach/test', { method: 'POST', json: keyIn.value.trim() ? { api_key: keyIn.value.trim() } : {} }); msg(out, r.ok ? 'Connected ✓' + (r.account ? ' · ' + r.account : '') : r.error, r.ok); } catch (x) { msg(out, x.message); } }) }, 'Test'),
-          s.has_own_key ? el('button', { class: 'ghost', onclick: async () => { if (!confirm('Remove your RocketReach key?')) return; try { render(await api('/api/me/rocketreach/key', { method: 'DELETE' })); toast('Key removed'); } catch (x) { msg(out, x.message); } } }, 'Remove') : null),
-        el('div', { class: 'mut', style: 'margin-top:4px' }, 'RocketReach → Account → API Usage & Settings. Stored encrypted, never shown in full.'));
-      // extension
-      const installed = document.documentElement.dataset.leaddeckExtension === '1';
-      const extStatus = s.extension_online ? el('span', { class: 'tag cand' }, 'Extension connected')
-        : s.extension_connected ? el('span', { class: 'tag' }, 'Extension signed in · browser not active') : el('span', { class: 'tag' }, installed ? 'Extension installed · sign in to it' : 'Extension not set up');
-      const extBox = el('div', { style: 'margin:8px 0 0 22px' }, el('div', { class: 'row' }, extStatus, el('a', { class: 'btn ghost', href: '/extension.zip' }, 'Download extension')),
-        el('ol', { class: 'mut', style: 'margin:8px 0 0;padding-left:18px;line-height:1.6' },
-          el('li', {}, 'Download the extension and unzip it.'),
-          el('li', {}, 'Open chrome://extensions (or edge://extensions), turn on Developer mode, click Load unpacked and pick the unzipped leaddeck-extension folder.'),
-          el('li', {}, 'Click the LeadDeck icon in the toolbar and sign in with your LeadDeck email and password (address: ' + location.origin + ').'),
-          el('li', {}, 'Stay logged in to rocketreach.co in the same browser. Run enrichment then does the lookups there, with your RocketReach login.')));
-      card.replaceChildren(...[el('h3', { style: 'margin-top:0' }, 'My RocketReach'),
-        el('div', { class: 'mut', style: 'margin:-4px 0 10px' }, 'How Run enrichment looks people up for you (' + me.email + ').'),
-        radio('api', 'My RocketReach API key', 'Works everywhere. Each person found uses one of your RocketReach Person Exports.'), s.method === 'api' ? apiBox : null,
-        radio('extension', 'LeadDeck browser extension (free)', 'Uses your own RocketReach login in your browser. No Person Exports on plans with unlimited lookups; about 25 people a minute.'), s.method === 'extension' ? extBox : null,
-        out].filter(Boolean));  // replaceChildren would print an empty slot as the text "null"
-    }
-    try { await render(await api('/api/me/rocketreach')); } catch (x) { card.replaceChildren(el('div', { class: 'mut' }, x.message)); }
-    return card;
-  }
-
-  // Admin card: the company RocketReach key, used by people who have not added their own (stored encrypted).
-  async function rocketReachCard() {
-    const card = el('div', { class: 'card' }), out = el('div');
-    async function render(s) {
-      const keyIn = el('input', { type: 'password', placeholder: 'paste the company RocketReach API key', autocomplete: 'off', style: 'min-width:280px' });
-      const unl = el('input', { type: 'checkbox' }); unl.checked = !!s.unlimited;
-      const lt = el('select', {}, ...[['premium', 'Premium (emails + phones)'], ['phone', 'Phone'], ['', 'RocketReach default']].map(([v, t]) => { const o = el('option', { value: v }, t); if (v === s.lookup_type) o.selected = true; return o; }));
-      const save = async (body, okText) => { try { const r = await api('/api/settings/rocketreach', { method: 'PUT', json: body }); toast(okText); render(r); } catch (x) { msg(out, x.message); } };
-      const test = el('button', { class: 'ghost', onclick: ev => busy(ev.currentTarget, async () => {
-        try { const r = await api('/api/settings/rocketreach/test', { method: 'POST', json: keyIn.value.trim() ? { api_key: keyIn.value.trim() } : {} }); msg(out, r.ok ? 'Connected ✓' + (r.account ? ' · ' + r.account : '') : r.error, r.ok); } catch (x) { msg(out, x.message); } }) }, 'Test connection');
-      const saveKey = el('button', { onclick: ev => busy(ev.currentTarget, async () => { if (!keyIn.value.trim()) return msg(out, 'Paste the API key first.'); await save({ api_key: keyIn.value.trim() }, 'Company key saved'); }) }, s.source === 'saved' ? 'Replace key' : 'Save key');
-      const remove = s.source === 'saved' ? el('button', { class: 'ghost', onclick: async () => { if (!confirm('Remove the company RocketReach key?')) return; try { render(await api('/api/settings/rocketreach/key', { method: 'DELETE' })); toast('Key removed'); } catch (x) { msg(out, x.message); } } }, 'Remove') : null;
-      unl.onchange = () => save({ unlimited: unl.checked }, 'Saved');
-      lt.onchange = () => save({ lookup_type: lt.value }, 'Saved');
-      const status = s.needs_reentry ? el('span', { class: 'tag bad' }, 'Key needs to be entered again (SECRET_KEY changed)')
-        : s.configured ? el('span', { class: 'tag cand' }, 'Connected · ' + s.masked + (s.source === 'environment' ? ' (from server settings)' : ''))
-        : el('span', { class: 'tag' }, 'Not set');
-      card.replaceChildren(el('h3', { style: 'margin-top:0' }, 'Company RocketReach key (admin)'),
-        el('div', { class: 'mut', style: 'margin:-4px 0 10px' }, 'Optional. Used by people who chose the API and have not added their own key. Stored encrypted, never shown in full.'),
-        el('div', { class: 'row' }, status),
-        el('div', { class: 'row', style: 'margin-top:10px' }, keyIn, saveKey, test, remove),
-        el('div', { class: 'row', style: 'margin-top:10px' }, el('label', {}, unl, ' Unlimited lookups plan (no credits counted)'), el('label', {}, 'Lookup type ', lt)), out);
-    }
-    try { await render(await api('/api/settings/rocketreach')); } catch (x) { card.replaceChildren(el('div', { class: 'mut' }, x.message)); }
+    const card = el('div', { class: 'card' });
+    let s = {};
+    try { s = await api('/api/me/rocketreach'); } catch (x) { card.append(el('div', { class: 'mut' }, x.message)); return card; }
+    const installed = document.documentElement.dataset.leaddeckExtension === '1';
+    const status = s.extension_online ? el('span', { class: 'tag cand' }, 'Connected · ready')
+      : s.extension_connected ? el('span', { class: 'tag' }, 'Signed in · open this browser to run lookups')
+      : el('span', { class: 'tag' }, installed ? 'Installed · sign in to the extension' : 'Not set up yet');
+    card.append(el('h3', { style: 'margin-top:0' }, 'My RocketReach'),
+      el('div', { class: 'mut', style: 'margin:-4px 0 10px' }, 'Run enrichment looks people up with your own RocketReach login, in your browser, through the LeadDeck extension. No credits or Person Exports are used on plans with unlimited lookups; about 25 people a minute.'),
+      el('div', { class: 'row' }, status, el('a', { class: 'btn ghost', href: '/extension.zip' }, 'Download extension')),
+      el('ol', { class: 'mut', style: 'margin:10px 0 0;padding-left:18px;line-height:1.7' },
+        el('li', {}, 'Download the extension and unzip it.'),
+        el('li', {}, 'Open chrome://extensions (or edge://extensions), turn on Developer mode, click Load unpacked and pick the unzipped leaddeck-extension folder.'),
+        el('li', {}, 'Click the LeadDeck icon in the toolbar and sign in with your LeadDeck email and password (address: ' + location.origin + ').'),
+        el('li', {}, 'Stay logged in to rocketreach.co in the same browser, then click Run enrichment on any campaign.')));
     return card;
   }
 

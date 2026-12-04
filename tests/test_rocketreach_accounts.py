@@ -104,3 +104,9 @@ def test_extension_api_allows_only_extension_origins():
     assert r.headers.get("Access-Control-Allow-Origin") == "chrome-extension://abcdef"
     assert c.post("/api/ext/login", json={}, headers={"Origin": "https://evil.example"}).headers.get("Access-Control-Allow-Origin") is None
     assert c.post("/api/leads", json={}, headers={"Origin": "chrome-extension://abcdef"}).headers.get("Access-Control-Allow-Origin") is None
+
+
+def test_the_app_defaults_everyone_to_the_free_extension():
+    from app.config import get_settings
+    assert get_settings({}).rocketreach_default_method == "extension"
+    assert get_settings({"ROCKETREACH_DEFAULT_METHOD": "api"}).rocketreach_default_method == "api"

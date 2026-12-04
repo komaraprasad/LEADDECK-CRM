@@ -61,7 +61,7 @@ def register(app, db, settings, provider, login_required, admin_required, curren
 
     def user_method(uid: int) -> str:
         m = SS.get(db, _k(uid, "rocketreach_method"))
-        return m if m in METHODS else "api"
+        return m if m in METHODS else settings.rocketreach_default_method
 
     def ext_online(uid: int) -> bool:
         seen = SS.get(db, _k(uid, "ext_seen"))
