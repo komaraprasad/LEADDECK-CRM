@@ -64,6 +64,9 @@ def register(app, db, settings, provider, login_required, admin_required, curren
         return m if m in METHODS else settings.rocketreach_default_method
 
     def ext_online(uid: int) -> bool:
+        """Signed in, and the extension checked in within the last 90 seconds."""
+        if not SS.get(db, _k(uid, "ext_token_hash")):
+            return False
         seen = SS.get(db, _k(uid, "ext_seen"))
         try:
             return bool(seen) and (datetime.now(timezone.utc) - datetime.fromisoformat(seen)).total_seconds() < EXT_ONLINE_S

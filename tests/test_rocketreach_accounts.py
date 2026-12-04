@@ -92,6 +92,8 @@ def test_extension_signs_in_and_only_handles_its_own_users_runs():
     assert ext.post("/api/ext/next", headers=H("nope")).status_code == 401
     ext.post("/api/ext/logout", headers=H(tok))
     assert ext.post("/api/ext/next", headers=H(tok)).status_code == 401
+    me = ana.get("/api/me/rocketreach").get_json()
+    assert me["extension_connected"] is False and me["extension_online"] is False   # signed out: never shown as connected
 
 
 def test_extension_download_contains_the_extension():
