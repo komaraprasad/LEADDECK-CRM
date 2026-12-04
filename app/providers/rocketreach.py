@@ -145,6 +145,32 @@ class RocketReach(Provider):
     def configured(self):
         return bool(self._key)
 
+    def reconfigure(self, api_key: str, lookup_type: str, unlimited: bool) -> None:
+        """Apply settings saved in LeadDeck (takes effect for the next lookup, no restart)."""
+        self._key, self.lookup_type, self.notice = (api_key or "").strip(), (lookup_type or "").strip(), ""
+        self.unlimited, self.credits_per_lookup = unlimited, 0 if unlimited else 1
+
+    def check(self, api_key: str | None = None) -> dict:
+        """Test a key with RocketReach's account endpoint (no lookup, no credit). Never echoes the key."""
+        key = (api_key if api_key is not None else self._key or "").strip()
+        if not key:
+            return {"ok": False, "error": "No API key entered."}
+        try:
+            status, text = self._http(f"{BASE}/account", {"Api-Key": key})
+        except Exception as e:
+            return {"ok": False, "error": "Could not reach RocketReach (%s)." % type(e).__name__}
+        if status in (401, 403):
+            return {"ok": False, "error": "RocketReach rejected this key (HTTP %d). Check the key and that your plan includes API access." % status}
+        if status >= 400:
+            return {"ok": False, "error": "RocketReach error (HTTP %d)." % status}
+        import json
+        try:
+            acct = json.loads(text) or {}
+        except ValueError:
+            acct = {}
+        name = " ".join(str(acct.get(k) or "") for k in ("first_name", "last_name")).strip()
+        return {"ok": True, "account": name or acct.get("email") or ""}
+
     def _call(self, path, params):
         if not self._key:
             raise ProviderError("RocketReach API key is not set (ROCKETREACH_API_KEY).")
