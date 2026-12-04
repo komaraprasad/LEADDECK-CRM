@@ -210,26 +210,93 @@ def _lookup_all(db: Database, provider: Provider, todo: list[dict], run_id: int,
         except Exception as ex:
             res = ProviderResult("error", error="%s" % type(ex).__name__)
         used += res.credits_used
-        item_note = None
-        if res.status == "matched":
-            same, item_note = check_identity(p, res)
-            if not same:
-                res = ProviderResult("mismatch", credits_used=res.credits_used, error=item_note, shape=res.shape)
-        with db.transaction():
-            if res.status == "matched":
-                _store(db, p, provider, res); matched += 1
-            elif res.status == "not_found":
-                not_found += 1
-            elif res.status == "mismatch":
-                mismatched += 1
-            else:
-                errors += 1
-            from app import crm
-            crm.ensure_lead(db, p["id"])
-            db.insert("enrichment_items", {"run_id": run_id, "person_id": p["id"], "provider": provider.name, "status": res.status,
-                                           "credits_used": res.credits_used, "error": res.error, "raw_shape": res.shape, "match_note": item_note, "created_at": now_iso()})
-            crm.refresh_readiness(db, p["id"])
+        kind = record_one(db, provider, p, res, run_id)
+        matched += kind == "matched"; not_found += kind == "not_found"; mismatched += kind == "mismatch"; errors += kind == "error"
     return used, matched, not_found, errors, mismatched, status, note
+
+
+def record_one(db: Database, provider: Provider, p: dict, res: ProviderResult, run_id: int) -> str:
+    """Save one lookup result exactly the same way for every method (API, website, helper). Returns its status."""
+    item_note = None
+    if res.status == "matched":
+        same, item_note = check_identity(p, res)
+        if not same:
+            res = ProviderResult("mismatch", credits_used=res.credits_used, error=item_note, shape=res.shape)
+    if res.status not in ("matched", "not_found", "mismatch"):
+        res.status = "error"
+    with db.transaction():
+        if res.status == "matched":
+            _store(db, p, provider, res)
+        from app import crm
+        crm.ensure_lead(db, p["id"])
+        db.insert("enrichment_items", {"run_id": run_id, "person_id": p["id"], "provider": provider.name, "status": res.status,
+                                       "credits_used": res.credits_used, "error": res.error, "raw_shape": res.shape, "match_note": item_note, "created_at": now_iso()})
+        crm.refresh_readiness(db, p["id"])
+    return res.status
+
+
+# ------------------------------------------------- runs done by the LeadDeck Helper on a PC
+HELPER_STALE_MIN = 15  # a helper run with no progress for this long is marked failed
+
+
+def queue_run(db: Database, provider: Provider, cid: int, lead_cap: int, user: str = "",
+              person_ids: list[int] | None = None, include_done: bool = False) -> dict:
+    import json
+    e = eligible(db, cid, provider, person_ids, include_done)
+    todo = [p["id"] for p in e["people"][: max(0, lead_cap)]]
+    run_id = db.insert("enrichment_runs", {"campaign_id": cid, "provider": provider.name, "status": "queued", "estimated_credits": 0,
+                                           "credit_cap": 0, "lead_cap": lead_cap, "created_by": user, "started": now_iso(),
+                                           "skipped": sum(e["skipped"].values()), "queue": json.dumps(todo),
+                                           "note": "waiting for the LeadDeck Helper on your PC" if todo else "nobody to look up"})
+    if not todo:
+        db.update("enrichment_runs", run_id, {"status": "ok", "finished": now_iso()})
+    return db.one("SELECT * FROM enrichment_runs WHERE id=?", (run_id,))
+
+
+def claim_next(db: Database) -> dict | None:
+    """Give the helper the oldest queued run (and fail helper runs that stopped reporting)."""
+    import json
+    from datetime import datetime, timedelta, timezone
+    cutoff = (datetime.now(timezone.utc) - timedelta(minutes=HELPER_STALE_MIN)).isoformat(timespec="seconds")
+    db.execute("UPDATE enrichment_runs SET status='failed', finished=?, note='the helper stopped reporting' "
+               "WHERE status='running' AND queue IS NOT NULL AND COALESCE(progress_at, started) < ?", (now_iso(), cutoff))
+    run = db.one("SELECT * FROM enrichment_runs WHERE status='queued' AND queue IS NOT NULL ORDER BY id LIMIT 1")
+    if not run:
+        return None
+    db.update("enrichment_runs", run["id"], {"status": "running", "progress_at": now_iso(), "note": "the helper is looking people up"})
+    ids = json.loads(run["queue"] or "[]")
+    people = {p["id"]: p for p in _people(db, ids)}
+    return {"run_id": run["id"], "people": [{k: people[i].get(k) for k in ("id", "full_name", "linkedin_url", "company_name")} for i in ids if i in people]}
+
+
+def helper_result(db: Database, provider: Provider, run_id: int, person_id: int, res: ProviderResult) -> str:
+    import json
+    run = db.one("SELECT * FROM enrichment_runs WHERE id=?", (run_id,))
+    if not run or run["status"] != "running" or not run["queue"]:
+        raise ValueError("this run is not running")
+    if person_id not in json.loads(run["queue"]):
+        raise ValueError("this person is not part of the run")
+    if db.one("SELECT 1 AS x FROM enrichment_items WHERE run_id=? AND person_id=?", (run_id, person_id)):
+        return "duplicate"
+    p = (_people(db, [person_id]) or [None])[0]
+    if not p:
+        raise ValueError("person not found")
+    res.credits_used = 0
+    kind = record_one(db, provider, p, res, run_id)
+    col = {"matched": "matched", "not_found": "not_found"}.get(kind, "errors")
+    db.execute(f"UPDATE enrichment_runs SET {col} = {col} + 1, progress_at=? WHERE id=?", (now_iso(), run_id))
+    return kind
+
+
+def helper_finish(db: Database, run_id: int, status: str, note: str | None = None) -> dict:
+    run = db.one("SELECT * FROM enrichment_runs WHERE id=?", (run_id,))
+    if not run or run["status"] != "running":
+        raise ValueError("this run is not running")
+    status = status if status in ("ok", "failed") else "failed"
+    mism = db.one("SELECT COUNT(*) AS n FROM enrichment_items WHERE run_id=? AND status='mismatch'", (run_id,))["n"]
+    db.update("enrichment_runs", run_id, {"status": status, "finished": now_iso(), "progress_at": now_iso(),
+                                          "note": (note or "")[:300] or (f"{mism} lookup(s) returned a different person and were not saved" if mism else None)})
+    return db.one("SELECT * FROM enrichment_runs WHERE id=?", (run_id,))
 
 
 # ---------------------------------------------------------------- compliance
