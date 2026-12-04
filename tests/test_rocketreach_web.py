@@ -48,10 +48,10 @@ def test_method_switch_runs_enrichment_through_the_website_and_closes_browser():
     with_url, without = mkperson(db, "Asha Rao", "https://www.linkedin.com/in/asha-rao", "Globex"), mkperson(db, "Ravi K", None, "Initech")
     cid = mkcamp(db, [with_url, without])
     est = cl.post(f"/api/campaigns/{cid}/enrich/estimate", json={}).get_json()
-    assert est["would_look_up"] == 1 and est["skipped"]["cannot_match"] == 1 and est["estimated_credits"] == 0
+    assert est["would_look_up"] == 2 and est["skipped"]["cannot_match"] == 0 and est["estimated_credits"] == 0
     run = cl.post(f"/api/campaigns/{cid}/enrich", json={"confirm": True, "lead_cap": 5}).get_json()
-    assert run["status"] == "ok" and run["matched"] == 1 and run["credits_used"] == 0
-    assert web.seen == ["https://www.linkedin.com/in/asha-rao"] and web.closed == 1
+    assert run["status"] == "ok" and run["matched"] == 2 and run["credits_used"] == 0
+    assert web.seen == ["https://www.linkedin.com/in/asha-rao", None] and web.closed == 1
     assert db.one("SELECT COUNT(*) AS n FROM contact_points WHERE person_id=?", (with_url,))["n"] >= 2
     assert put(cl, {"method": "nope"}).status_code == 400
     assert put(cl, {"method": "api"}).get_json()["method"] == "api"
@@ -71,4 +71,17 @@ def test_lookup_without_linkedin_url_is_an_error_not_a_browser_launch():
     r = RocketReachWeb().lookup({"full_name": "A", "linkedin_url": None})
     assert isinstance(r, ProviderResult) and r.status == "error"
     r = RocketReachWeb().lookup({"full_name": "A", "linkedin_url": "https://www.linkedin.com/sales/lead/x"})
-    assert r.status == "error"
+    assert r.status == "error"   # Sales Navigator link and no company: nothing to search on
+
+
+def test_sales_navigator_link_falls_back_to_name_and_company():
+    went = []
+    class Page:
+        url = ""
+        def goto(self, u, wait_until=None): went.append(u)
+    w = RocketReachWeb(sleep=lambda s: None)
+    w._open = lambda: Page()
+    w._wait_for_results = lambda page: "none"
+    r = w.lookup({"full_name": "joshna Maram", "company_name": "Wipro-Microsoft", "linkedin_url": "https://www.linkedin.com/sales/lead/ACw"})
+    assert r.status == "not_found" and len(went) == 2
+    assert "name=joshna%20Maram&current_employer=Wipro-Microsoft" in went[0] and went[1].split("current_employer=")[1].startswith("Wipro&")
