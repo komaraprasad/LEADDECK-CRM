@@ -207,8 +207,10 @@ class RocketReachWeb(Provider):
             return ProviderResult("error", error="could not read the result card (%s)" % type(e).__name__)
         return parse_card(data)
 
+    empty_wait_s = 6.0
+
     def _wait_for_results(self, page) -> str:
-        end = time.time() + self.timeout_s
+        end, empty_since = time.time() + self.timeout_s, None
         while time.time() < end:
             try:
                 if page.locator("[data-profile-card-id]").count():
@@ -222,7 +224,12 @@ class RocketReachWeb(Provider):
             if "captcha" in low or "verify you are human" in low or "unusual activity" in low:
                 return "blocked"
             if re.search(r"\b0 results?\b|no results found", low):
-                return "none"
+                # the page says "0 results" for a moment while it is still searching: trust it only once it stays
+                empty_since = empty_since or time.time()
+                if time.time() - empty_since >= self.empty_wait_s:
+                    return "none"
+            else:
+                empty_since = None
             page.wait_for_timeout(700)
         return "timeout"
 
