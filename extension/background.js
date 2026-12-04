@@ -51,6 +51,20 @@ async function rocketReachLogin(fresh) {
     const u = await r.json();
     value = u && u.id && u.email ? 'in' : 'out';   // logged out: no account id or email
   } catch (e) {}
+  if (value !== 'in') {
+    // the browser may keep RocketReach's login cookie away from the extension (tracking prevention,
+    // third-party cookie blocking): ask from inside an open RocketReach tab, which is where lookups run anyway
+    try {
+      const tabs = await chrome.tabs.query({url: 'https://rocketreach.co/*'});
+      for (const t of tabs) {
+        const ok = await withTimeout(chrome.scripting.executeScript({target: {tabId: t.id}, world: 'MAIN',
+          func: () => fetch('/v1/user', {credentials: 'include'}).then(r => r.json()).then(u => !!(u && u.id && u.email)).catch(() => null)}), 10000, 'RocketReach')
+          .then(([r]) => r && r.result).catch(() => null);
+        if (ok === true) { value = 'in'; break; }
+        if (ok === false) value = 'out';
+      }
+    } catch (e) {}
+  }
   rrCache = {at: Date.now(), value};
   return value;
 }
