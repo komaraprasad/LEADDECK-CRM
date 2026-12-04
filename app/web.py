@@ -70,6 +70,8 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
     _crm.backfill(db)
     enrich_lock = threading.Lock()
     auth.seed_admin(db, settings.admin_email, settings.admin_password)
+    if settings.admin_reset and auth.reset_admin(db, settings.admin_email, settings.admin_password):
+        print("admin login reset from ADMIN_EMAIL / ADMIN_PASSWORD", flush=True)
 
     app = Flask(__name__, static_folder=None)
     app.secret_key = settings.secret_key or "test-only-secret"

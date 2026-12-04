@@ -22,6 +22,7 @@ class Settings:
     secret_key: str = ""
     admin_email: str = ""
     admin_password: str = ""
+    admin_reset: bool = False
     sync_token: str = ""
     secure_cookies: bool = False
     testing: bool = False
@@ -67,6 +68,7 @@ def get_settings(env=None) -> Settings:
         secret_key=env.get("SECRET_KEY", ""),
         admin_email=env.get("ADMIN_EMAIL", ""),
         admin_password=env.get("ADMIN_PASSWORD", ""),
+        admin_reset=env.get("ADMIN_RESET", "").strip().lower() in ("1", "true", "yes"),
         sync_token=env.get("SYNC_TOKEN", ""),
         secure_cookies=bool(env.get("RENDER") or env.get("SECURE_COOKIES")),
         tool_urls=urls,
