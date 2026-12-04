@@ -53,7 +53,7 @@ def eligible(db: Database, cid: int, provider: Provider, person_ids: list[int] |
             skipped["already_enriched"] += 1
         elif p["id"] in has_valid and not include_done:
             skipped["has_verified_email"] += 1
-        elif not (p["linkedin_url"] or (p["full_name"] and p["company_name"])):
+        elif not (p["linkedin_url"] or (p["full_name"] and p["company_name"] and not getattr(provider, "needs_linkedin_url", False))):
             skipped["cannot_match"] += 1
         else:
             todo.append(p)
@@ -179,6 +179,23 @@ def run_enrichment(db: Database, provider: Provider, cid: int, credit_cap: int, 
                                            "estimated_credits": provider.estimate(len(todo)), "credit_cap": credit_cap,
                                            "lead_cap": lead_cap, "created_by": user, "started": now_iso(),
                                            "skipped": sum(e["skipped"].values())})
+    try:
+        used, matched, not_found, errors, mismatched, status, note = _lookup_all(db, provider, todo, run_id, credit_cap)
+    finally:
+        close = getattr(provider, "close", None)
+        if close:
+            close()  # the website method shuts its browser window after each run
+    with db.transaction():
+        if used:
+            db.insert("credit_ledger", {"provider": provider.name, "run_id": run_id, "credits": used,
+                                        "note": "credits counted by LeadDeck (1 per lookup that returned data); compare with your provider account",
+                                        "created_at": now_iso()})
+        db.update("enrichment_runs", run_id, {"status": status, "credits_used": used, "matched": matched, "not_found": not_found,
+                                              "errors": errors + mismatched, "finished": now_iso(), "note": note or getattr(provider, "notice", "") or (f"{mismatched} lookup(s) returned a different person and were not saved" if mismatched else None)})
+    return db.one("SELECT * FROM enrichment_runs WHERE id=?", (run_id,))
+
+
+def _lookup_all(db: Database, provider: Provider, todo: list[dict], run_id: int, credit_cap: int):
     used = matched = not_found = errors = mismatched = 0
     status, note = "ok", None
     for p in todo:
@@ -212,14 +229,7 @@ def run_enrichment(db: Database, provider: Provider, cid: int, credit_cap: int, 
             db.insert("enrichment_items", {"run_id": run_id, "person_id": p["id"], "provider": provider.name, "status": res.status,
                                            "credits_used": res.credits_used, "error": res.error, "raw_shape": res.shape, "match_note": item_note, "created_at": now_iso()})
             crm.refresh_readiness(db, p["id"])
-    with db.transaction():
-        if used:
-            db.insert("credit_ledger", {"provider": provider.name, "run_id": run_id, "credits": used,
-                                        "note": "credits counted by LeadDeck (1 per lookup that returned data); compare with your provider account",
-                                        "created_at": now_iso()})
-        db.update("enrichment_runs", run_id, {"status": status, "credits_used": used, "matched": matched, "not_found": not_found,
-                                              "errors": errors + mismatched, "finished": now_iso(), "note": note or getattr(provider, "notice", "") or (f"{mismatched} lookup(s) returned a different person and were not saved" if mismatched else None)})
-    return db.one("SELECT * FROM enrichment_runs WHERE id=?", (run_id,))
+    return used, matched, not_found, errors, mismatched, status, note
 
 
 # ---------------------------------------------------------------- compliance

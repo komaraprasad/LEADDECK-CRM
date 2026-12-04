@@ -84,6 +84,16 @@ Set in `.env` locally, or in the Render dashboard in production (see `.env.examp
 | `TOOL_URL_<TOOL>` | optional overrides of the four tool URLs |
 | `TOOL_UTC_OFFSET` | time zone of tool timestamps that carry none (default `+05:30`) |
 
+
+### RocketReach website method (optional, local PC only)
+
+Besides the API, Run enrichment can look people up through the RocketReach website: an admin picks
+**Look up through → RocketReach website** on the Sync page and clicks **Log in to RocketReach website** once.
+LeadDeck then opens Microsoft Edge with its own browser profile, searches each lead's LinkedIn URL, reads the
+result card (emails, phones, grades) and saves it like an API result. It pauses 4-8 seconds between people and
+stops on a login or bot-check page. Requires `pip install playwright` and Edge; it is not available on the hosted
+server. Automating the website may be against RocketReach's terms; the API method is the recommended default.
+
 ## Security
 
 - Login with scrypt-hashed passwords, rate-limited sign-in, CSRF token on every write, HttpOnly/SameSite cookies (Secure on Render).
