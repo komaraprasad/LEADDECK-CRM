@@ -42,6 +42,23 @@ def parse_profile(p: dict) -> ProviderResult:
     return r
 
 
+def parse_web_profile(p: dict) -> ProviderResult:
+    """A profile from RocketReach's website (sent by the LeadDeck extension). It has the API's format, so it goes
+    through the same parser; the website also lists the employer's office lines separately (office_phones)."""
+    r = parse_profile(p)
+    seen = {_digits(c.value)[-10:] for c in r.phones + r.company_phones}
+    for op in p.get("office_phones") or []:
+        num = str((op.get("number") if isinstance(op, dict) else op) or "").strip()
+        if num and _digits(num) and _digits(num)[-10:] not in seen:
+            g = op.get("grade") if isinstance(op, dict) else None
+            r.company_phones.append(ContactValue(num, "valid" if str(g or "").upper() in ("A", "A-") else "unverified", g, "office"))
+            seen.add(_digits(num)[-10:])
+    if r.status == "not_found" and r.company_phones:
+        r.status = "matched"
+    r.credits_used = 0  # premium lookups on the website use no Person Exports
+    return r
+
+
 def _phone_verification(d: dict) -> str:
     """RocketReach phone `grade` (A confirmed, A- likely, B possible) replaced the deprecated `validity`."""
     g = str(d.get("grade") or "").strip().upper()

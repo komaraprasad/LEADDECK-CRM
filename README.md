@@ -75,7 +75,7 @@ Set in `.env` locally, or in the Render dashboard in production (see `.env.examp
 | `DATABASE_URL` | `sqlite:///leaddeck.db` locally; Neon connection string in production (required on Render) |
 | `SECRET_KEY` | long random string; the app refuses to start without one |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | first admin, created only when there are no users |
-| `ROCKETREACH_API_KEY` | optional: an admin can instead paste the key on the Sync page (stored encrypted; the saved key wins) |
+| `ROCKETREACH_API_KEY` | optional company key; admins can paste it on the Sync page instead, and every user can add their own |
 | `ROCKETREACH_LOOKUP_TYPE` | default `premium` (includes phones) |
 | `ROCKETREACH_UNLIMITED` | default `true`: the plan has unlimited lookups, so lookups count 0 credits and the credit cap is hidden. Set `false` on a per-credit plan |
 | `ENRICH_DEFAULT_CREDIT_CAP`, `ENRICH_DEFAULT_LEAD_CAP` | default caps per enrichment run (25 / 10) |
@@ -85,22 +85,20 @@ Set in `.env` locally, or in the Render dashboard in production (see `.env.examp
 | `TOOL_UTC_OFFSET` | time zone of tool timestamps that carry none (default `+05:30`) |
 
 
-### RocketReach website method (free on plans with unlimited lookups)
+### RocketReach: every user connects their own
 
-Run enrichment can look people up through the RocketReach website instead of the API: an admin picks
-**Look up through → RocketReach website** on the Sync page. LeadDeck then uses the same JSON calls the RocketReach
-page makes for "Get Contact Info", inside Edge logged in with LeadDeck's own browser profile. Results come back in the
-paid API's format and are saved by the same code; premium lookups are unlimited on the plan and no Person Exports are
-used (each run's note shows the Person Exports balance before and after).
+On the Sync page, **My RocketReach** lets each user choose how Run enrichment looks people up for them:
 
-Speed: about 25 new people a minute, which is RocketReach's own website limit (people already revealed are faster).
-LeadDeck never goes over it, waits and retries when RocketReach asks it to slow down, and stops on a login page or a
-bot check. Requires `pip install playwright` and Edge.
-
-On the hosted site the server has no browser, so the **LeadDeck Helper** does it: an admin clicks
-**Create helper token** on the Sync page and puts `LEADDECK_URL` and `LEADDECK_HELPER_TOKEN` in `.env` on a PC, then
-runs `helper.bat` (first time `helper.bat --login`). Run enrichment on the site queues the job; the helper looks the
-people up in batches and sends the results back. Automating the website may be against RocketReach's terms.
+* **My RocketReach API key**: paste your own key (stored encrypted, shown masked). Works on any host. Each person
+  found uses one of your RocketReach Person Exports. Admins can also save a **company key** that users without
+  their own key fall back to (`ROCKETREACH_API_KEY` in the environment works as well).
+* **LeadDeck browser extension (free)**: download it from the same card (`/extension.zip`), load it in Chrome or
+  Edge (Developer mode → Load unpacked) and sign in with your LeadDeck email and password. Run enrichment then
+  queues the job and the extension looks the people up in your browser with your own RocketReach login, using the
+  same calls as RocketReach's "Get Contact Info" (premium lookups: no Person Exports on unlimited plans). It sends
+  RocketReach's profiles back and LeadDeck saves them with the same parser as the API. About 25 people a minute,
+  RocketReach's own website limit, which the extension never exceeds; it stops on a login page or a bot check.
+  No RocketReach password or session reaches the server. Automating the website may be against RocketReach's terms.
 
 ## Security
 

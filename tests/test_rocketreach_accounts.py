@@ -1,0 +1,106 @@
+import io, json, zipfile
+from app import auth
+from app.config import Settings
+from app.db import Database
+from app.providers.rocketreach import RocketReach, parse_profile, parse_web_profile
+from app.web import create_app
+from tests.test_phase2 import mkcamp, mkperson
+from tests.test_web import Client, PW, routes
+
+# a RocketReach profile as the website returns it (same format as the paid API, plus office_phones)
+PROFILE = {"id": 1, "status": "complete", "name": "Asha Rao", "current_employer": "Globex", "current_title": "Talent Lead",
+           "emails": [{"email": "asha@globex.com", "smtp_valid": "valid", "grade": "A", "type": "professional"},
+                      {"email": "rao@globex.com", "smtp_valid": "invalid", "grade": "F", "type": "professional"}],
+           "phones": [{"number": "+91 90000 00001", "grade": "A-", "type": "mobile"}],
+           "office_phones": [{"number": "+1 888-000-0000", "grade": "B"}]}
+
+
+def setup():
+    seen = []
+    def http(url, headers):
+        seen.append(headers.get("Api-Key"))
+        if "/account" in url:
+            return 200, json.dumps({"first_name": "Rocket"})
+        return 200, json.dumps({**PROFILE, "status": "complete"})
+    s = Settings(testing=True, secret_key="s1", admin_email="admin@example.com", admin_password=PW, rocketreach_api_key="")
+    app = create_app(s, Database("sqlite:///:memory:"), http_get=routes(), provider=RocketReach("", http=http, sleep=lambda x: None))
+    db = app.config["DB"]
+    auth.create_user(db, "ana@example.com", "anapass123", "user"); auth.create_user(db, "ben@example.com", "benpass123", "user")
+    ana, ben, admin = Client(app), Client(app), Client(app)
+    ana.login("ana@example.com", "anapass123"); ben.login("ben@example.com", "benpass123"); admin.login()
+    return app, db, ana, ben, admin, seen
+
+
+def put(c, path, body):
+    return c.c.put(path, json=body, headers=c.h())
+
+
+def test_web_profile_parses_like_the_api_plus_office_lines():
+    api, web = parse_profile(PROFILE), parse_web_profile(PROFILE)
+    assert [(e.value, e.verification) for e in web.emails] == [(e.value, e.verification) for e in api.emails]
+    assert [p.value for p in web.phones] == [p.value for p in api.phones] == ["+91 90000 00001"]
+    assert [p.value for p in web.company_phones] == ["+1 888-000-0000"] and web.credits_used == 0
+    assert parse_web_profile({"status": "complete", "name": "X", "office_phones": [{"number": "+1 555 000 1111"}]}).status == "matched"
+
+
+def test_each_user_runs_with_their_own_key_and_falls_back_to_the_company_key():
+    app, db, ana, ben, admin, seen = setup()
+    assert ana.get("/api/enrich/config").get_json()["configured"] is False          # nobody has a key yet
+    v = put(ana, "/api/me/rocketreach", {"api_key": "ANAKEY123456789"}).get_json()
+    assert v["has_own_key"] and v["masked"] == "ANAK••••6789"
+    assert "ANAKEY123456789" not in json.dumps(ana.get("/api/me/rocketreach").get_json())
+    put(admin, "/api/settings/rocketreach", {"api_key": "COMPANYKEY000000"})
+    cid = mkcamp(db, [mkperson(db, "Asha Rao", "https://www.linkedin.com/in/asha", "Globex")])
+    ana.post(f"/api/campaigns/{cid}/enrich", json={"confirm": True, "lead_cap": 1, "include_done": True})
+    ben.post(f"/api/campaigns/{cid}/enrich", json={"confirm": True, "lead_cap": 1, "include_done": True})
+    assert seen == ["ANAKEY123456789", "COMPANYKEY000000"]                              # ana's key, then the company key for ben
+    assert ben.get("/api/settings/rocketreach").status_code == 403                    # company key is admin-only
+    assert ana.post("/api/me/rocketreach/test", json={}).get_json()["ok"] is True
+
+
+def test_extension_signs_in_and_only_handles_its_own_users_runs():
+    app, db, ana, ben, admin, _ = setup()
+    put(ana, "/api/me/rocketreach", {"method": "extension"})
+    cfg = ana.get("/api/enrich/config").get_json()
+    assert cfg["extension"] and cfg["configured"] and cfg["extension_online"] is False
+    a, b = mkperson(db, "Asha Rao", "https://www.linkedin.com/in/asha", "Globex"), mkperson(db, "Ravi K", "https://www.linkedin.com/sales/lead/x", "Initech")
+    cid = mkcamp(db, [a, b])
+    assert ana.post(f"/api/campaigns/{cid}/enrich/estimate", json={}).get_json()["configured"] is True
+    r = ana.post(f"/api/campaigns/{cid}/enrich", json={"confirm": True, "lead_cap": 5})
+    assert r.status_code == 202 and r.get_json()["status"] == "queued"
+    ext = app.test_client()
+    assert ext.post("/api/ext/login", json={"email": "ana@example.com", "password": "wrong"}).status_code == 401
+    tok = ext.post("/api/ext/login", json={"email": "ana@example.com", "password": "anapass123"}).get_json()["token"]
+    ben_tok = ext.post("/api/ext/login", json={"email": "ben@example.com", "password": "benpass123"}).get_json()["token"]
+    H = lambda t: {"X-LeadDeck-Token": t}
+    assert ext.post("/api/ext/next", headers=H(ben_tok)).get_json()["job"] is None     # ben's browser never gets ana's run
+    job = ext.post("/api/ext/next", headers=H(tok)).get_json()["job"]
+    assert [p["id"] for p in job["people"]] == [a, b]
+    assert ana.get("/api/enrich/config").get_json()["extension_online"] is True
+    items = [{"person_id": a, "state": "ok", "profile": PROFILE}, {"person_id": b, "state": "none"}]
+    assert ext.post("/api/ext/results", json={"run_id": job["run_id"], "items": items}, headers=H(ben_tok)).status_code == 403
+    assert ext.post("/api/ext/results", json={"run_id": job["run_id"], "items": items}, headers=H(tok)).get_json()["saved"] == ["matched", "not_found"]
+    assert ext.post("/api/ext/finish", json={"run_id": job["run_id"], "status": "ok", "note": "2 lead(s) in 9s"}, headers=H(tok)).get_json()["status"] == "ok"
+    run = db.one("SELECT * FROM enrichment_runs WHERE id=?", (job["run_id"],))
+    assert run["matched"] == 1 and run["not_found"] == 1 and run["credits_used"] == 0 and run["provider"] == "rocketreach-ext"
+    assert db.one("SELECT email FROM people WHERE id=?", (a,))["email"] == "asha@globex.com"
+    assert ext.post("/api/ext/next", headers=H("nope")).status_code == 401
+    ext.post("/api/ext/logout", headers=H(tok))
+    assert ext.post("/api/ext/next", headers=H(tok)).status_code == 401
+
+
+def test_extension_download_contains_the_extension():
+    app, db, ana, *_ = setup()
+    r = ana.get("/extension.zip")
+    names = zipfile.ZipFile(io.BytesIO(r.data)).namelist()
+    assert r.status_code == 200 and "leaddeck-extension/manifest.json" in names and "leaddeck-extension/background.js" in names
+    assert app.test_client().get("/extension.zip").status_code in (302, 401)          # login required
+
+
+def test_extension_api_allows_only_extension_origins():
+    app, *_ = setup()
+    c = app.test_client()
+    r = c.post("/api/ext/login", json={}, headers={"Origin": "chrome-extension://abcdef"})
+    assert r.headers.get("Access-Control-Allow-Origin") == "chrome-extension://abcdef"
+    assert c.post("/api/ext/login", json={}, headers={"Origin": "https://evil.example"}).headers.get("Access-Control-Allow-Origin") is None
+    assert c.post("/api/leads", json={}, headers={"Origin": "chrome-extension://abcdef"}).headers.get("Access-Control-Allow-Origin") is None
