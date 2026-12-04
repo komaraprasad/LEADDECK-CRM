@@ -131,12 +131,16 @@ class _LookupTypeRefused(Exception):
 class RocketReach(Provider):
     name = "rocketreach"
 
-    def __init__(self, api_key: str, http=None, sleep=time.sleep, max_wait: int = 60, poll: float = 3.0, lookup_type: str = "premium"):
+    def __init__(self, api_key: str, http=None, sleep=time.sleep, max_wait: int = 60, poll: float = 3.0, lookup_type: str = "premium",
+                 unlimited: bool = False):
         self._key, self._http, self._sleep, self.max_wait, self.poll = (api_key or "").strip(), http or _get, sleep, max_wait, poll
         # The default lookup can leave out phone numbers the RocketReach website shows; "premium" asks for the full
         # profile. Set ROCKETREACH_LOOKUP_TYPE (e.g. "phone", or "" for RocketReach's default) to change it.
         self.lookup_type = (lookup_type or "").strip()
         self.notice = ""  # set when the plan refused the lookup type and we fell back
+        # Plans with unlimited lookups (ROCKETREACH_UNLIMITED) are not charged per lookup: count 0 credits.
+        self.unlimited = unlimited
+        self.credits_per_lookup = 0 if unlimited else 1
 
     def configured(self):
         return bool(self._key)
@@ -173,9 +177,12 @@ class RocketReach(Provider):
         else:
             return ProviderResult("error", error="no LinkedIn URL or name+company to match on")
         try:
-            return self._lookup(params)
+            res = self._lookup(params)
         except _NotFound:
             return ProviderResult("not_found")
+        if self.unlimited:
+            res.credits_used = 0
+        return res
 
     def _lookup(self, params) -> ProviderResult:
         if self.lookup_type:

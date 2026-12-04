@@ -77,6 +77,7 @@ Set in `.env` locally, or in the Render dashboard in production (see `.env.examp
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | first admin, created only when there are no users |
 | `ROCKETREACH_API_KEY` | enables enrichment |
 | `ROCKETREACH_LOOKUP_TYPE` | default `premium` (includes phones) |
+| `ROCKETREACH_UNLIMITED` | default `true`: the plan has unlimited lookups, so lookups count 0 credits and the credit cap is hidden. Set `false` on a per-credit plan |
 | `ENRICH_DEFAULT_CREDIT_CAP`, `ENRICH_DEFAULT_LEAD_CAP` | default caps per enrichment run (25 / 10) |
 | `SYNC_TOKEN` | optional; enables `POST /api/sync/cron` (header `X-Sync-Token`) for a scheduler |
 | `CRM_EVENT_TOKEN` | optional; enables `POST /api/crm/events` (header `X-Event-Token`) for an outreach tool |
