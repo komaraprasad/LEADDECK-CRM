@@ -35,6 +35,16 @@ def put(c, path, body):
     return c.c.put(path, json=body, headers=c.h())
 
 
+def test_web_profile_reads_the_websites_validity_and_confidence_grade():
+    web = {"status": "complete", "name": "Satabdi Das", "emails": [
+        {"email": "s.das@gmail.com", "validity": "valid", "confidence_grade": "A", "type": "personal"},
+        {"email": "sd@zypheal.com", "validity": "invalid", "confidence_grade": "F", "type": "professional"},
+        {"email": "x@zypheal.com", "validity": "unknown", "confidence_grade": "B", "type": "professional"}]}
+    r = parse_web_profile(web)
+    assert [(e.value, e.verification, e.grade, e.line_type) for e in r.emails] == [
+        ("s.das@gmail.com", "valid", "A", "personal"), ("sd@zypheal.com", "invalid", "F", "work"), ("x@zypheal.com", "unknown", "B", "work")]
+
+
 def test_web_profile_parses_like_the_api_plus_office_lines():
     api, web = parse_profile(PROFILE), parse_web_profile(PROFILE)
     assert [(e.value, e.verification) for e in web.emails] == [(e.value, e.verification) for e in api.emails]
