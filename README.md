@@ -85,18 +85,22 @@ Set in `.env` locally, or in the Render dashboard in production (see `.env.examp
 | `TOOL_UTC_OFFSET` | time zone of tool timestamps that carry none (default `+05:30`) |
 
 
-### RocketReach website method (optional, local PC only)
+### RocketReach website method (free on plans with unlimited lookups)
 
-Besides the API, Run enrichment can look people up through the RocketReach website: an admin picks
-**Look up through → RocketReach website** on the Sync page and clicks **Log in to RocketReach website** once.
-LeadDeck then opens Microsoft Edge with its own browser profile, searches each lead's LinkedIn URL, reads the
-result card (emails, phones, grades) and saves it like an API result. It pauses 4-8 seconds between people and
-stops on a login or bot-check page. Requires `pip install playwright` and Edge.
+Run enrichment can look people up through the RocketReach website instead of the API: an admin picks
+**Look up through → RocketReach website** on the Sync page. LeadDeck then uses the same JSON calls the RocketReach
+page makes for "Get Contact Info", inside Edge logged in with LeadDeck's own browser profile. Results come back in the
+paid API's format and are saved by the same code; premium lookups are unlimited on the plan and no Person Exports are
+used (each run's note shows the Person Exports balance before and after).
 
-On the hosted site the server cannot open a browser, so the **LeadDeck Helper** does it: an admin clicks
+Speed: about 25 new people a minute, which is RocketReach's own website limit (people already revealed are faster).
+LeadDeck never goes over it, waits and retries when RocketReach asks it to slow down, and stops on a login page or a
+bot check. Requires `pip install playwright` and Edge.
+
+On the hosted site the server has no browser, so the **LeadDeck Helper** does it: an admin clicks
 **Create helper token** on the Sync page and puts `LEADDECK_URL` and `LEADDECK_HELPER_TOKEN` in `.env` on a PC, then
-runs `helper.bat` (first time `helper.bat --login`). Run enrichment on the site queues the job; the helper looks
-each person up in Edge and sends the results back, which the site saves with the same rules as API results. Automating the website may be against RocketReach's terms; the API method is the recommended default.
+runs `helper.bat` (first time `helper.bat --login`). Run enrichment on the site queues the job; the helper looks the
+people up in batches and sends the results back. Automating the website may be against RocketReach's terms.
 
 ## Security
 

@@ -1,41 +1,49 @@
 from app import enrich as E
-from app.providers.base import ProviderResult
-from app.providers.rocketreach_web import RocketReachWeb, parse_card
+from app.providers.rocketreach_web import RocketReachWeb, _clean_link, result_from_profile
 from tests.test_phase2 import mkcamp, mkperson
 from tests.test_settings import make, put
 
-CARD = {"name": "Asha Rao", "company": "Globex", "title": "Talent Lead", "location": "Pune, IN", "contacts": [
-    {"href": "mailto:asha@globex.com", "text": "asha@glob...", "grade": "A", "label": "Work Email"},
-    {"href": "mailto:asha@globex.com", "text": "asha@glob...", "grade": "A", "label": ""},          # mobile + desktop copy
-    {"href": "mailto:asha.r@gmail.com", "text": "", "grade": "B", "label": ""},
-    {"href": "tel:919000000001", "text": "+91 90000 00001", "grade": "A-", "label": "Recommended Mobile Phone"},
-    {"href": "tel:919000000001", "text": "+91 90000 00001", "grade": "A-", "label": "Recommended Mobile Phone"},
-    {"href": "tel:18880000000", "text": "+1 888-000-0000", "grade": "B", "label": "Company HQ Phone"}]}
+# what RocketReach's website returns for a revealed person (same format as the paid API)
+PROFILE = {"id": 1, "status": "complete", "name": "Asha Rao", "current_employer": "Globex", "current_title": "Talent Lead",
+           "location": "Pune, MH, IN",
+           "emails": [{"email": "asha@globex.com", "smtp_valid": "valid", "grade": "A", "type": "professional"},
+                      {"email": "asha.r@gmail.com", "smtp_valid": "inconclusive", "grade": "B", "type": "personal"},
+                      {"email": "rao@globex.com", "smtp_valid": "invalid", "grade": "F", "type": "professional"}],
+           "phones": [{"number": "+91 90000 00001", "grade": "A-", "type": "mobile"}],
+           "office_phones": [{"number": "+1 888-000-0000", "grade": "B"}]}
 
 
-def test_parse_card_reads_full_contacts_grades_and_types():
-    r = parse_card(CARD)
+def test_website_profile_parses_exactly_like_the_paid_api():
+    r = result_from_profile(PROFILE)
     assert r.status == "matched" and r.credits_used == 0 and r.matched_name == "Asha Rao" and r.matched_employer == "Globex"
-    assert [(e.value, e.verification, e.line_type) for e in r.emails] == [("asha@globex.com", "valid", "work"), ("asha.r@gmail.com", "unknown", "personal")]
-    assert [(p.value, p.line_type) for p in r.phones] == [("+91 90000 00001", "mobile")]
+    assert [(e.value, e.verification, e.line_type) for e in r.emails] == [
+        ("asha@globex.com", "valid", "work"), ("asha.r@gmail.com", "unknown", "personal"), ("rao@globex.com", "invalid", "work")]
+    assert [(p.value, p.verification, p.line_type) for p in r.phones] == [("+91 90000 00001", "valid", "mobile")]
     assert [p.value for p in r.company_phones] == ["+1 888-000-0000"]
-    assert parse_card({"name": "X", "contacts": []}).status == "not_found"
+    assert result_from_profile({"status": "complete", "name": "X", "emails": [], "phones": []}).status == "not_found"
+    only_office = result_from_profile({"status": "complete", "name": "X", "office_phones": [{"number": "+1 555 000 1111"}]})
+    assert only_office.status == "matched" and only_office.company_phones
+
+
+def test_only_public_profile_links_are_searched_by_link():
+    assert _clean_link("https://www.linkedin.com/in/asha") == "https://www.linkedin.com/in/asha"
+    assert _clean_link("https://www.linkedin.com/sales/lead/ACw") == "" and _clean_link(None) == ""
 
 
 class FakeWeb(RocketReachWeb):
     def __init__(self):
-        super().__init__(); self.seen, self.closed = [], 0
+        super().__init__(); self.batches, self.closed = [], 0
     def configured(self): return True
-    def lookup(self, person):
-        self.seen.append(person["linkedin_url"])
-        return parse_card({**CARD, "name": person["full_name"]})
+    def lookup_many(self, people):
+        self.batches.append([p["full_name"] for p in people])
+        return [result_from_profile({**PROFILE, "name": p["full_name"]}) for p in people]
     def close(self): self.closed += 1
 
 
-def test_method_switch_runs_enrichment_through_the_website_and_closes_browser():
+def test_method_switch_runs_enrichment_in_batches_and_closes_browser():
     web = FakeWeb()
     app, _, _, _ = make()
-    import app.web as W  # create a fresh app with the fake website provider on the same db
+    import app.web as W
     from app.config import Settings
     from tests.test_web import Client, PW, routes
     s = Settings(testing=True, secret_key="s1", admin_email="admin@example.com", admin_password=PW)
@@ -45,43 +53,25 @@ def test_method_switch_runs_enrichment_through_the_website_and_closes_browser():
     cfg = cl.get("/api/enrich/config").get_json()
     assert cfg["method"] == "website" and cfg["configured"] and cfg["unlimited"]
     db = a.config["DB"]
-    with_url, without = mkperson(db, "Asha Rao", "https://www.linkedin.com/in/asha-rao", "Globex"), mkperson(db, "Ravi K", None, "Initech")
-    cid = mkcamp(db, [with_url, without])
+    with_url = mkperson(db, "Asha Rao", "https://www.linkedin.com/in/asha-rao", "Globex")
+    sales = mkperson(db, "Ravi K", "https://www.linkedin.com/sales/lead/x", "Initech")
+    cid = mkcamp(db, [with_url, sales])
     est = cl.post(f"/api/campaigns/{cid}/enrich/estimate", json={}).get_json()
-    assert est["would_look_up"] == 2 and est["skipped"]["cannot_match"] == 0 and est["estimated_credits"] == 0
+    assert est["would_look_up"] == 2 and est["estimated_credits"] == 0
     run = cl.post(f"/api/campaigns/{cid}/enrich", json={"confirm": True, "lead_cap": 5}).get_json()
     assert run["status"] == "ok" and run["matched"] == 2 and run["credits_used"] == 0
-    assert web.seen == ["https://www.linkedin.com/in/asha-rao", None] and web.closed == 1
-    assert db.one("SELECT COUNT(*) AS n FROM contact_points WHERE person_id=?", (with_url,))["n"] >= 2
+    assert web.batches == [["Asha Rao", "Ravi K"]] and web.closed == 1     # one batch, not one call per lead
+    assert db.one("SELECT COUNT(*) AS n FROM contact_points WHERE person_id=?", (with_url,))["n"] >= 3
     assert put(cl, {"method": "nope"}).status_code == 400
     assert put(cl, {"method": "api"}).get_json()["method"] == "api"
 
 
-def test_browser_closed_even_when_lookup_raises():
-    class Boom(FakeWeb):
-        def lookup(self, person): raise RuntimeError("x")
-    web = Boom()
+def test_browser_closed_and_run_failed_when_rocketreach_logs_out():
+    from app.providers.base import ProviderError
+    class LoggedOut(FakeWeb):
+        def lookup_many(self, people): raise ProviderError("Not logged in to RocketReach")
+    web = LoggedOut()
     app, _, _, _ = make()
     db = app.config["DB"]; cid = mkcamp(db, [mkperson(db, "A", "https://www.linkedin.com/in/a")])
     r = E.run_enrichment(db, web, cid, 5, 5)
-    assert web.closed == 1 and r["errors"] == 1
-
-
-def test_lookup_without_linkedin_url_is_an_error_not_a_browser_launch():
-    r = RocketReachWeb().lookup({"full_name": "A", "linkedin_url": None})
-    assert isinstance(r, ProviderResult) and r.status == "error"
-    r = RocketReachWeb().lookup({"full_name": "A", "linkedin_url": "https://www.linkedin.com/sales/lead/x"})
-    assert r.status == "error"   # Sales Navigator link and no company: nothing to search on
-
-
-def test_sales_navigator_link_falls_back_to_name_and_company():
-    went = []
-    class Page:
-        url = ""
-        def goto(self, u, wait_until=None): went.append(u)
-    w = RocketReachWeb(sleep=lambda s: None)
-    w._open = lambda: Page()
-    w._wait_for_results = lambda page: "none"
-    r = w.lookup({"full_name": "joshna Maram", "company_name": "Wipro-Microsoft", "linkedin_url": "https://www.linkedin.com/sales/lead/ACw"})
-    assert r.status == "not_found" and len(went) == 2
-    assert "name=joshna%20Maram&current_employer=Wipro-Microsoft" in went[0] and went[1].split("current_employer=")[1].startswith("Wipro&")
+    assert web.closed == 1 and r["status"] == "failed" and "Not logged in" in r["note"]

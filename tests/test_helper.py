@@ -2,11 +2,11 @@ import dataclasses
 from app.config import Settings
 from app.db import Database
 from app.providers.base import ProviderError
-from app.providers.rocketreach_web import RocketReachWeb, parse_card
+from app.providers.rocketreach_web import RocketReachWeb, result_from_profile
 from app.web import create_app
 from scripts import rr_helper
 from tests.test_phase2 import mkcamp, mkperson
-from tests.test_rocketreach_web import CARD
+from tests.test_rocketreach_web import PROFILE
 from tests.test_web import Client, PW, routes
 
 
@@ -43,10 +43,10 @@ def test_live_site_queues_and_helper_saves_results_like_the_api():
     assert [p["id"] for p in job["people"]][:2] == [a, b]                # name+company leads are looked up too
     assert c.get("/api/enrich/config").get_json()["helper_online"] is True
     rid = job["run_id"]
-    found = dataclasses.asdict(parse_card({**CARD, "name": "Asha Rao"}))
+    found = dataclasses.asdict(result_from_profile({**PROFILE, "name": "Asha Rao"}))
     assert hp(app, token, "/api/helper/result", {"run_id": rid, "person_id": a, "result": found}).get_json()["saved"] == "matched"
     assert hp(app, token, "/api/helper/result", {"run_id": rid, "person_id": a, "result": found}).get_json()["saved"] == "duplicate"
-    wrong = dataclasses.asdict(parse_card({**CARD, "name": "Somebody Else"}))
+    wrong = dataclasses.asdict(result_from_profile({**PROFILE, "name": "Somebody Else"}))
     assert hp(app, token, "/api/helper/result", {"run_id": rid, "person_id": b, "result": wrong}).get_json()["saved"] == "mismatch"
     assert hp(app, token, "/api/helper/finish", {"run_id": rid, "status": "ok"}).get_json()["status"] == "ok"
     run = db.one("SELECT * FROM enrichment_runs WHERE id=?", (rid,))
@@ -71,18 +71,32 @@ def test_helper_routes_need_the_token_and_validate_input():
     assert hp(app, old, "/api/helper/next").status_code == 401 and hp(app, token, "/api/helper/next").status_code == 200
 
 
-def test_helper_script_runs_a_job_and_stops_on_login_page():
+def test_batch_results_route_saves_many_at_once():
+    app, c, token, db, cid, a, b = setup()
+    c.post(f"/api/campaigns/{cid}/enrich", json={"confirm": True, "lead_cap": 10})
+    rid = hp(app, token, "/api/helper/next").get_json()["job"]["run_id"]
+    items = [{"person_id": a, "result": dataclasses.asdict(result_from_profile({**PROFILE, "name": "Asha Rao"}))},
+             {"person_id": b, "result": {"status": "not_found"}}]
+    assert hp(app, token, "/api/helper/results", {"run_id": rid, "items": items}).get_json()["saved"] == ["matched", "not_found"]
+    assert hp(app, token, "/api/helper/results", {"run_id": rid, "items": [{}] * 101}).status_code == 400
+
+
+def test_helper_script_runs_a_job_in_batches_and_stops_on_login_page():
     sent = []
     class FakeSite:
         def post(self, path, body=None):
-            sent.append((path, body)); return {"saved": "matched"}
+            sent.append((path, body))
+            return {"saved": ["matched"] * len((body or {}).get("items") or [])}
     class Web(RocketReachWeb):
-        closed = 0
-        def lookup(self, p):
-            if p["id"] == 2: raise ProviderError("Not logged in to RocketReach")
-            return parse_card({**CARD, "name": p["full_name"]})
-        def close(self): Web.closed += 1
-    rr_helper.run_job(FakeSite(), {"run_id": 7, "people": [{"id": 1, "full_name": "Asha Rao"}, {"id": 2, "full_name": "B"}, {"id": 3, "full_name": "C"}]}, Web())
-    assert [p for p, _ in sent] == ["/api/helper/result", "/api/helper/finish"]
-    assert sent[0][1]["result"]["emails"][0]["value"] == "asha@globex.com"
-    assert sent[-1][1]["status"] == "failed" and "Not logged in" in sent[-1][1]["note"] and Web.closed == 1
+        calls = 0
+        def exports_left(self): return 1325
+        def lookup_many(self, people):
+            Web.calls += 1
+            if Web.calls == 2: raise ProviderError("Not logged in to RocketReach")
+            return [result_from_profile({**PROFILE, "name": p["full_name"]}) for p in people]
+    people = [{"id": i, "full_name": f"P{i}"} for i in range(30)]          # 30 people = 2 batches of 25 + 5
+    rr_helper.run_job(FakeSite(), {"run_id": 7, "people": people}, Web())
+    assert [p for p, _ in sent] == ["/api/helper/results", "/api/helper/finish"]
+    assert len(sent[0][1]["items"]) == 25 and sent[0][1]["items"][0]["result"]["emails"][0]["value"] == "asha@globex.com"
+    fin = sent[-1][1]
+    assert fin["status"] == "failed" and "Not logged in" in fin["note"] and "Person Exports 1325 before, 1325 after" in fin["note"]
