@@ -201,7 +201,8 @@ def register(app, db, settings, provider, login_required, admin_required, curren
         if not sent:
             return None
         want = hashlib.sha256(sent.encode()).hexdigest()
-        for row in db.query("SELECT key, value FROM app_settings WHERE key LIKE 'user:%:ext_token_hash'"):
+        # the pattern goes in as a parameter: a literal % in the SQL text breaks the Postgres driver
+        for row in db.query("SELECT key, value FROM app_settings WHERE key LIKE ?", ("user:%:ext_token_hash",)):
             if row["value"] and hmac.compare_digest(row["value"], want):
                 uid = int(row["key"].split(":")[1])
                 u = db.one("SELECT id, email, role FROM users WHERE id=?", (uid,))
