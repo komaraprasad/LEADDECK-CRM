@@ -91,8 +91,12 @@ Besides the API, Run enrichment can look people up through the RocketReach websi
 **Look up through → RocketReach website** on the Sync page and clicks **Log in to RocketReach website** once.
 LeadDeck then opens Microsoft Edge with its own browser profile, searches each lead's LinkedIn URL, reads the
 result card (emails, phones, grades) and saves it like an API result. It pauses 4-8 seconds between people and
-stops on a login or bot-check page. Requires `pip install playwright` and Edge; it is not available on the hosted
-server. Automating the website may be against RocketReach's terms; the API method is the recommended default.
+stops on a login or bot-check page. Requires `pip install playwright` and Edge.
+
+On the hosted site the server cannot open a browser, so the **LeadDeck Helper** does it: an admin clicks
+**Create helper token** on the Sync page and puts `LEADDECK_URL` and `LEADDECK_HELPER_TOKEN` in `.env` on a PC, then
+runs `helper.bat` (first time `helper.bat --login`). Run enrichment on the site queues the job; the helper looks
+each person up in Edge and sends the results back, which the site saves with the same rules as API results. Automating the website may be against RocketReach's terms; the API method is the recommended default.
 
 ## Security
 

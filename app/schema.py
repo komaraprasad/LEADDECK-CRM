@@ -61,4 +61,8 @@ MIGRATIONS = [
         "CREATE TABLE app_settings ({PK}, key TEXT NOT NULL, value TEXT, updated_by TEXT, updated_at TEXT)",
         "CREATE UNIQUE INDEX uq_app_settings_key ON app_settings(key)",
     ],
+    [  # version 9: runs done by the LeadDeck Helper on a PC (queued person ids, last progress time)
+        "ALTER TABLE enrichment_runs ADD COLUMN queue TEXT",
+        "ALTER TABLE enrichment_runs ADD COLUMN progress_at TEXT",
+    ],
 ]

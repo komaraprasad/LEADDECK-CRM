@@ -1,6 +1,7 @@
 """Flask application: login, leads, campaigns, sync, import, export, legacy health endpoint."""
 from __future__ import annotations
 import os
+import hashlib
 import hmac
 import secrets
 import threading
@@ -63,7 +64,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
         db = Database(settings.database_url)
     db.init_schema()
     mark_stale_runs(db)
-    db.execute("UPDATE enrichment_runs SET status='failed', note='interrupted by a restart', finished=? WHERE status='running'", (now_iso(),))
+    db.execute("UPDATE enrichment_runs SET status='failed', note='interrupted by a restart', finished=? WHERE status='running' AND queue IS NULL", (now_iso(),))
     provider = provider or RocketReach(settings.rocketreach_api_key, lookup_type=settings.rocketreach_lookup_type,
                                        unlimited=settings.rocketreach_unlimited)
 
@@ -83,6 +84,22 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
     def active_provider():
         """The provider Run enrichment uses: the RocketReach API, or the RocketReach website on this PC."""
         return web_provider if rr_method() == "website" else provider
+
+    HELPER_ONLINE_S = 60
+
+    def helper_online() -> bool:
+        seen = SS.get(db, "helper_seen")
+        if not seen:
+            return False
+        from datetime import datetime, timezone
+        try:
+            return (datetime.now(timezone.utc) - datetime.fromisoformat(seen)).total_seconds() < HELPER_ONLINE_S
+        except ValueError:
+            return False
+
+    def use_helper(prov) -> bool:
+        """Website method on a machine that cannot open Edge itself (the hosted site): the PC helper does the lookups."""
+        return prov is web_provider and not prov.configured()
 
     def apply_rr_settings():
         if isinstance(provider, RocketReach):
@@ -126,7 +143,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
             return fn(*a, **kw)
         return wrapper
 
-    CSRF_EXEMPT = ("/api/auth/login", "/api/sync/cron", "/api/crm/events")
+    CSRF_EXEMPT = ("/api/auth/login", "/api/sync/cron", "/api/crm/events", "/api/helper/next", "/api/helper/result", "/api/helper/finish")
 
     @app.before_request
     def csrf_guard():
@@ -226,6 +243,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
         s = rr_settings()
         ok, why = RW.available()
         return {"method": rr_method(), "website_available": ok, "website_reason": why, "website_login": RW.login_status(),
+                "helper_online": helper_online(), "helper_token_set": bool(SS.get(db, "helper_token_hash")),
                 "configured": bool(s["api_key"]), "source": "saved" if s["saved"] else ("environment" if s["api_key"] else None),
                 "masked": SS.mask(s["api_key"]), "needs_reentry": s["unreadable"] and not s["api_key"],
                 "unlimited": s["unlimited"], "lookup_type": s["lookup_type"]}
@@ -275,6 +293,61 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
     @admin_required
     def rr_web_login_status():
         return jsonify(RW.login_status())
+
+    @app.post("/api/settings/rocketreach/helper-token")
+    @admin_required
+    def rr_helper_token():
+        token = secrets.token_urlsafe(32)
+        SS.put(db, "helper_token_hash", hashlib.sha256(token.encode()).hexdigest(), current_user()["email"])
+        return jsonify(token=token)  # shown once; only its hash is kept
+
+    def helper_auth():
+        want, sent = SS.get(db, "helper_token_hash"), request.headers.get("X-Helper-Token", "")
+        if not want or not sent or not hmac.compare_digest(want, hashlib.sha256(sent.encode()).hexdigest()):
+            return False
+        SS.put(db, "helper_seen", now_iso(), "helper")
+        return True
+
+    def result_from(d: dict):
+        from app.providers.base import ContactValue, ProviderResult
+        def cvs(key):
+            out = []
+            for c in (d.get(key) or [])[:30]:
+                if isinstance(c, dict) and str(c.get("value") or "").strip():
+                    out.append(ContactValue(str(c["value"]).strip()[:200], str(c.get("verification") or "unverified")[:20],
+                                            (str(c["grade"])[:5] if c.get("grade") else None), (str(c["line_type"])[:20] if c.get("line_type") else None)))
+            return out
+        s = lambda k: (str(d[k]).strip()[:200] or None) if d.get(k) else None
+        return ProviderResult(str(d.get("status") or "error")[:20], cvs("emails"), cvs("phones"), cvs("company_phones"), 0, s("error"),
+                              s("matched_name"), s("matched_employer"), s("matched_title"), s("matched_location"), "website")
+
+    @app.post("/api/helper/next")
+    def helper_next():
+        if not helper_auth():
+            return jsonify(error="helper token missing or wrong"), 401
+        return jsonify(job=E.claim_next(db))
+
+    @app.post("/api/helper/result")
+    def helper_result_route():
+        if not helper_auth():
+            return jsonify(error="helper token missing or wrong"), 401
+        b = request.get_json(silent=True) or {}
+        try:
+            kind = E.helper_result(db, web_provider, int(b.get("run_id")), int(b.get("person_id")), result_from(b.get("result") or {}))
+        except (TypeError, ValueError) as e:
+            return jsonify(error=str(e)), 400
+        return jsonify(saved=kind)
+
+    @app.post("/api/helper/finish")
+    def helper_finish_route():
+        if not helper_auth():
+            return jsonify(error="helper token missing or wrong"), 401
+        b = request.get_json(silent=True) or {}
+        try:
+            run = E.helper_finish(db, int(b.get("run_id")), str(b.get("status") or ""), b.get("note"))
+        except (TypeError, ValueError) as e:
+            return jsonify(error=str(e)), 400
+        return jsonify(status=run["status"])
 
     @app.post("/api/settings/rocketreach/test")
     @admin_required
@@ -480,7 +553,9 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
     @login_required
     def enrich_config():
         prov = active_provider()
-        return jsonify(provider=prov.name, method=rr_method(), configured=prov.configured(), unlimited=not prov.credits_per_lookup,
+        helper = use_helper(prov)
+        return jsonify(provider=prov.name, method=rr_method(), configured=prov.configured() or helper, helper=helper, helper_online=helper and helper_online(),
+                       unlimited=not prov.credits_per_lookup,
                        default_credit_cap=settings.enrich_credit_cap, default_lead_cap=settings.enrich_lead_cap)
 
     @app.post("/api/campaigns/<int:cid>/enrich/estimate")
@@ -509,6 +584,13 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
         except ValueError as e:
             return jsonify(error=str(e)), 400
         prov = active_provider()
+        if use_helper(prov):
+            if lead_cap < 1:
+                return jsonify(error="lead_cap must be at least 1"), 400
+            if db.one("SELECT 1 AS x FROM enrichment_runs WHERE status IN ('queued','running') AND queue IS NOT NULL AND campaign_id=?", (cid,)):
+                return jsonify(error="this campaign already has a run waiting for or using the helper"), 409
+            run = E.queue_run(db, prov, cid, lead_cap, current_user()["email"], pids, include_done)
+            return jsonify(status=run["status"], run_id=run["id"], helper_online=helper_online()), 202
         if not prov.configured():
             if prov is web_provider:
                 return jsonify(error=RW.available()[1] or "The RocketReach website method is not available here."), 400
