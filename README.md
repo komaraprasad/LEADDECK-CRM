@@ -92,11 +92,12 @@ On the Sync page, **My RocketReach** lets each user choose how Run enrichment lo
 * **My RocketReach API key**: paste your own key (stored encrypted, shown masked). Works on any host. Each person
   found uses one of your RocketReach Person Exports. Admins can also save a **company key** that users without
   their own key fall back to (`ROCKETREACH_API_KEY` in the environment works as well).
-* **LeadDeck browser extension (free)**: download it from the same card (`/extension.zip`), load it in Chrome or
-  Edge (Developer mode → Load unpacked) and sign in with your LeadDeck email and password. Run enrichment then
-  queues the job and the extension looks the people up in your browser with your own RocketReach login, using the
-  same calls as RocketReach's "Get Contact Info" (premium lookups: no Person Exports on unlimited plans). It sends
-  RocketReach's profiles back and LeadDeck saves them with the same parser as the API. About 25 people a minute,
+* **LeadDeck browser extension (free, the default and the only way shown in the UI)**: download it from the Sync
+  page (`/extension.zip`, made for this site: its address is written into the manifest), load it in Chrome or Edge
+  (Developer mode → Load unpacked) and open LeadDeck. The extension connects itself to the logged-in user (the page
+  asks `/api/ext/pair` for a token and hands it over). Run enrichment then queues the job and the extension looks the
+  people up in your browser with your own RocketReach login, using the same calls as RocketReach's "Get Contact
+  Info" (premium lookups: no Person Exports on unlimited plans). It sends RocketReach's profiles back and LeadDeck saves them with the same parser as the API. About 25 people a minute,
   RocketReach's own website limit, which the extension never exceeds; it stops on a login page or a bot check.
   No RocketReach password or session reaches the server. Automating the website may be against RocketReach's terms.
 

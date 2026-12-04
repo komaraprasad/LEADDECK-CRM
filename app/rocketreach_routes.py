@@ -3,8 +3,8 @@
 * API key (paid): each user saves their own key on the Sync page; their runs use it. An admin can also save a
   company key that users without their own key fall back to. Each person found uses one of the key owner's
   RocketReach Person Exports.
-* LeadDeck extension (free on plans with unlimited lookups): the user installs the LeadDeck browser extension and
-  signs in to LeadDeck in it. Run enrichment queues the job; the extension looks the people up inside that user's
+* LeadDeck extension (free on plans with unlimited lookups): the user installs the LeadDeck browser extension
+  (downloaded from this site, so it works only with this site); it connects itself when the user opens LeadDeck. Run enrichment queues the job; the extension looks the people up inside that user's
   own browser, with that user's own RocketReach login, and sends RocketReach's profiles back. They are parsed by the
   same code as API results. No RocketReach password or session ever reaches this server.
 """
@@ -17,7 +17,7 @@ import secrets
 import zipfile
 from datetime import datetime, timezone
 from flask import jsonify, request, send_file
-from app import auth, enrich as E, settings_store as SS
+from app import enrich as E, settings_store as SS
 from app.db import now_iso
 from app.providers.base import Provider
 from app.providers.rocketreach import RocketReach, parse_web_profile
@@ -37,7 +37,7 @@ def _k(uid: int, name: str) -> str:
     return f"user:{uid}:{name}"
 
 
-def register(app, db, settings, provider, login_required, admin_required, current_user, limiter):
+def register(app, db, settings, provider, login_required, admin_required, current_user):
     ext_provider = ExtensionProvider()
 
     # ------------------------------------------------------------ company key (admin, optional fallback)
@@ -176,25 +176,28 @@ def register(app, db, settings, provider, login_required, admin_required, curren
     @app.get("/extension.zip")
     @login_required
     def extension_zip():
+        # the extension is made for this LeadDeck site: its address goes into the manifest, so the extension runs
+        # (and connects itself) only on this site and talks to no other LeadDeck
+        origin = f"{request.headers.get('X-Forwarded-Proto', request.scheme)}://{request.host}"
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
             for f in sorted(EXTENSION_DIR.rglob("*")):
                 if f.is_file():
                     # files at the top of the zip: Windows "Extract All" then gives one folder with manifest.json in it
-                    z.write(f, f.relative_to(EXTENSION_DIR).as_posix())
+                    name = f.relative_to(EXTENSION_DIR).as_posix()
+                    if name == "manifest.json":
+                        z.writestr(name, f.read_text(encoding="utf-8").replace("__LEADDECK_ORIGIN__", origin))
+                    else:
+                        z.write(f, name)
         buf.seek(0)
         return send_file(buf, mimetype="application/zip", as_attachment=True, download_name="leaddeck-extension.zip")
 
-    @app.post("/api/ext/login")
-    def ext_login():
-        """The extension signs in with the user's LeadDeck email and password and gets its own token."""
-        ip = request.headers.get("X-Forwarded-For", request.remote_addr or "?").split(",")[0].strip()
-        if not limiter.allow("ext:" + ip):
-            return jsonify(error="too many attempts, wait a minute"), 429
-        b = request.get_json(silent=True) or {}
-        u = auth.authenticate(db, str(b.get("email") or ""), str(b.get("password") or ""))
-        if not u:
-            return jsonify(error="wrong email or password"), 401
+    @app.post("/api/ext/pair")
+    @login_required
+    def ext_pair():
+        """Connect the extension automatically: a logged-in LeadDeck page asks for a token for its user and hands it
+        to the extension installed in the same browser (no separate sign-in)."""
+        u = current_user()
         token = secrets.token_urlsafe(32)
         SS.put(db, _k(u["id"], "ext_token_hash"), hashlib.sha256(token.encode()).hexdigest(), u["email"])
         SS.put(db, _k(u["id"], "ext_seen"), now_iso(), u["email"])

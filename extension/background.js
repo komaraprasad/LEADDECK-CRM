@@ -9,7 +9,14 @@ let busy = false;
 chrome.runtime.onInstalled.addListener(() => chrome.alarms.create('poll', {periodInMinutes: 0.5}));
 chrome.runtime.onStartup.addListener(() => chrome.alarms.create('poll', {periodInMinutes: 0.5}));
 chrome.alarms.onAlarm.addListener(() => pull());
-chrome.runtime.onMessage.addListener(m => { if (m && m.type === 'pull') pull(); });
+chrome.runtime.onMessage.addListener((m, sender, reply) => {
+  if (!m) return;
+  if (m.type === 'pull') pull();
+  if (m.type === 'whoami') { chrome.storage.local.get(['url', 'email', 'token']).then(c => reply({email: c.token ? c.email : '', url: c.url || ''})); return true; }
+  if (m.type === 'pair' && m.token) {   // sent by content.js, which runs only on this extension's LeadDeck site
+    chrome.storage.local.set({url: m.url, token: m.token, email: m.email, last: ''}).then(() => pull());
+  }
+});
 
 async function api(path, body) {
   const c = await chrome.storage.local.get(['url', 'token']);
