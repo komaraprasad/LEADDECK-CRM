@@ -21,7 +21,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
 async function api(path, body) {
   const c = await chrome.storage.local.get(['url', 'token']);
   if (!c.url || !c.token) throw new Error('not signed in');
-  const r = await fetch(c.url + path, {method: 'POST', headers: {'content-type': 'application/json', 'X-LeadDeck-Token': c.token}, body: JSON.stringify(body || {})});
+  const r = await withTimeout(fetch(c.url + path, {method: 'POST', headers: {'content-type': 'application/json', 'X-LeadDeck-Token': c.token}, body: JSON.stringify(body || {})}), 60000, 'LeadDeck');
   if (r.status === 401) { await chrome.storage.local.remove(['token']); throw new Error('signed out of LeadDeck: sign in again in the extension'); }
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(d.error || ('LeadDeck error ' + r.status));
@@ -51,8 +51,10 @@ async function rocketReachTab() {
   });
   return {id: t.id, created: true};
 }
+// every step has a time limit, so a stuck tab can never hang the extension (LeadDeck then resumes the run)
+const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(what + ' took too long')), ms))]);
 async function inTab(tabId, func, arg) {
-  const [r] = await chrome.scripting.executeScript({target: {tabId}, world: 'MAIN', func, args: [arg === undefined ? null : arg]});
+  const [r] = await withTimeout(chrome.scripting.executeScript({target: {tabId}, world: 'MAIN', func, args: [arg === undefined ? null : arg]}), 150000, 'RocketReach');
   return r && r.result;
 }
 const cleanLink = u => (u && /linkedin\.com\/in\//.test(u) && !/\/sales\//.test(u)) ? u : '';
