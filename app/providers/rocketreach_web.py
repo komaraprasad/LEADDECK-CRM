@@ -19,6 +19,7 @@ from urllib.parse import quote
 from app.providers.base import ContactValue, Provider, ProviderError, ProviderResult
 
 SEARCH = "https://rocketreach.co/person?link={}&start=1&pageSize=10"
+SEARCH_NAME = "https://rocketreach.co/person?name={}&current_employer={}&start=1&pageSize=10"
 LOGIN = "https://rocketreach.co/login"
 _browser_lock = threading.Lock()  # the browser profile can be open in only one window at a time
 
@@ -109,7 +110,6 @@ def parse_card(card: dict) -> ProviderResult:
 
 class RocketReachWeb(Provider):
     name = "rocketreach-web"
-    needs_linkedin_url = True  # the website search here is by LinkedIn URL only
     credits_per_lookup = 0  # website lookups are counted by RocketReach as unlimited lookups, not API credits
 
     def __init__(self, headless: bool = False, pause=(4.0, 8.0), sleep=time.sleep, timeout_s: float = 25.0):
@@ -159,18 +159,32 @@ class RocketReachWeb(Provider):
 
     # ---------------------------------------------------------------- lookup
     def lookup(self, person: dict) -> ProviderResult:
+        """Same matching as the API: a public LinkedIn URL first, otherwise name + current employer
+        (Sales Navigator links such as linkedin.com/sales/lead/... cannot be searched on RocketReach)."""
         url = (person.get("linkedin_url") or "").strip()
-        if not url or "/sales/" in url:
-            return ProviderResult("error", error="no public LinkedIn URL (the website method searches by LinkedIn URL)")
+        name, company = (person.get("full_name") or "").strip(), (person.get("company_name") or "").strip()
+        if url and "/sales/" not in url:
+            searches = [SEARCH.format(quote(url, safe=""))]
+        elif name and company:
+            short = re.split(r"[-–,(|/]| pvt| private| ltd| limited| inc| llc", company, flags=re.I)[0].strip()
+            searches = [SEARCH_NAME.format(quote(name), quote(company))]
+            if short and short.lower() != company.lower():
+                searches.append(SEARCH_NAME.format(quote(name), quote(short)))  # "Wipro-Microsoft" -> "Wipro"
+        else:
+            return ProviderResult("error", error="no LinkedIn URL or name+company to match on")
         page = self._open()
-        if self._looked:
-            self._sleep(random.uniform(*self.pause))
-        self._looked += 1
-        try:
-            page.goto(SEARCH.format(quote(url, safe="")), wait_until="domcontentloaded")
-        except Exception as e:
-            return ProviderResult("error", error="page did not load (%s)" % type(e).__name__)
-        state = self._wait_for_results(page)
+        state = "none"
+        for target in searches:
+            if self._looked:
+                self._sleep(random.uniform(*self.pause))
+            self._looked += 1
+            try:
+                page.goto(target, wait_until="domcontentloaded")
+            except Exception as e:
+                return ProviderResult("error", error="page did not load (%s)" % type(e).__name__)
+            state = self._wait_for_results(page)
+            if state != "none":
+                break
         if state == "login":
             raise ProviderError("Not logged in to RocketReach in LeadDeck's browser. An admin can click 'Log in to RocketReach' on the Sync page.")
         if state == "blocked":

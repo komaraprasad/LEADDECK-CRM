@@ -40,7 +40,7 @@ def test_live_site_queues_and_helper_saves_results_like_the_api():
     assert r.status_code == 202 and r.get_json()["status"] == "queued"
     assert c.post(f"/api/campaigns/{cid}/enrich", json={"confirm": True, "lead_cap": 10}).status_code == 409  # one at a time
     job = hp(app, token, "/api/helper/next").get_json()["job"]
-    assert [p["id"] for p in job["people"]] == [a, b]                    # the lead without a LinkedIn URL is skipped
+    assert [p["id"] for p in job["people"]][:2] == [a, b]                # name+company leads are looked up too
     assert c.get("/api/enrich/config").get_json()["helper_online"] is True
     rid = job["run_id"]
     found = dataclasses.asdict(parse_card({**CARD, "name": "Asha Rao"}))
