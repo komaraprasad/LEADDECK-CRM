@@ -45,7 +45,7 @@ async function rocketReachTab() {
   return {id: t.id, created: true};
 }
 async function inTab(tabId, func, arg) {
-  const [r] = await chrome.scripting.executeScript({target: {tabId}, world: 'MAIN', func, args: [arg]});
+  const [r] = await chrome.scripting.executeScript({target: {tabId}, world: 'MAIN', func, args: [arg === undefined ? null : arg]});
   return r && r.result;
 }
 const cleanLink = u => (u && /linkedin\.com\/in\//.test(u) && !/\/sales\//.test(u)) ? u : '';
