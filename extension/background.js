@@ -9,7 +9,14 @@
 const VERSION = chrome.runtime.getManifest().version;
 let busy = false;
 
-chrome.runtime.onInstalled.addListener(() => chrome.alarms.create('poll', {periodInMinutes: 0.5}));
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.alarms.create('poll', {periodInMinutes: 0.5});
+  // LeadDeck tabs that were already open still hold the old (now dead) content script after an install, update or
+  // Reload: put a live one in, so they see the extension without a page refresh
+  const cs = (chrome.runtime.getManifest().content_scripts || [])[0];
+  if (cs) chrome.tabs.query({url: cs.matches}).then(tabs => tabs.forEach(t =>
+    chrome.scripting.executeScript({target: {tabId: t.id}, files: cs.js}).catch(() => {})));
+});
 chrome.runtime.onStartup.addListener(() => chrome.alarms.create('poll', {periodInMinutes: 0.5}));
 chrome.alarms.onAlarm.addListener(() => pull());
 chrome.runtime.onMessage.addListener((m, sender, reply) => {
