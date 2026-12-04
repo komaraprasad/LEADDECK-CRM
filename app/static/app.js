@@ -115,6 +115,7 @@ const LD = (() => {
   function connectExtension() {
     window.addEventListener('message', async e => {
       if (e.source !== window || e.origin !== location.origin || !e.data || e.data.source !== 'leaddeck-ext' || e.data.type !== 'hello') return;
+      window.__ldExt = e.data; window.dispatchEvent(new Event('ld-ext'));      // for the setup alert
       if (e.data.email === me.email && e.data.url === location.origin) return;   // already connected to this user
       try {
         const r = await api('/api/ext/pair', { method: 'POST' });
@@ -125,9 +126,60 @@ const LD = (() => {
     window.postMessage({ source: 'leaddeck', type: 'hi' }, location.origin);   // in case the extension spoke before this page listened
   }
 
+  // An alert at the top of every page whenever something the free RocketReach lookups need is missing in THIS
+  // browser (extension, its update, the RocketReach login), with short steps to fix it. It re-checks by itself.
+  async function extensionAlert() {
+    let s;
+    try { s = await api('/api/me/rocketreach'); } catch (e) { return; }
+    if (s.method !== 'extension') return;
+    const box = el('div', { id: 'ext-alert' });
+    const ver = v => String(v || '0').split('.').map(Number);
+    const older = (a, b) => { const x = ver(a), y = ver(b); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); } return false; };
+    const alertBox = (title, why, steps, ...buttons) => el('div', { class: 'card', style: 'border:1px solid var(--bad, #dc2626);background:var(--bad-bg, #fef2f2);margin-bottom:14px' },
+      el('div', { style: 'font-weight:700;color:var(--bad, #b91c1c);font-size:15px' }, '⚠ ' + title),
+      el('div', { class: 'mut', style: 'margin:4px 0 8px' }, why),
+      el('ol', { style: 'margin:0;padding-left:20px;line-height:1.7' }, ...steps.map(t => el('li', {}, t))),
+      el('div', { class: 'row', style: 'margin-top:10px' }, ...buttons,
+        el('button', { class: 'ghost', onclick: () => { window.postMessage({ source: 'leaddeck', type: 'hi', fresh: true }, location.origin); setTimeout(render, 2500); } }, 'Check again')));
+    const download = label => el('a', { class: 'btn', href: '/extension.zip' }, label);
+    let shown = false;
+    function render() {
+      const x = window.__ldExt;
+      let a = null;
+      if (!x) {
+        a = alertBox('LeadDeck extension not found in this browser',
+          'Run enrichment looks people up with your RocketReach login through the free LeadDeck extension. It is not installed (or not enabled) in this browser.',
+          ['Click Download extension, then right-click the file → Extract All.',
+           'Open edge://extensions (or chrome://extensions), turn on Developer mode, click Load unpacked and pick the extracted folder.',
+           'Refresh this page: LeadDeck connects the extension by itself.'], download('Download extension'));
+      } else if (older(x.version, s.extension_latest)) {
+        a = alertBox('LeadDeck extension needs a quick update',
+          'This browser has version ' + (x.version || 'old') + '; the current one is ' + s.extension_latest + '. Runs wait until it is updated.',
+          ['Click Download update, right-click the file → Extract All, into the same folder as before (replace the files).',
+           'Open edge://extensions (or chrome://extensions) and click Reload ↻ on "LeadDeck – RocketReach lookups".',
+           'Refresh this page.'], download('Download update'));
+      } else if (x.rocketreach === 'out') {
+        a = alertBox('You are not logged in to RocketReach in this browser',
+          'The extension looks people up with your own RocketReach login, so it needs you logged in here.',
+          ['Click Open RocketReach and log in with your RocketReach account.',
+           'Come back to this tab: LeadDeck checks again by itself within a few seconds.'],
+          el('a', { class: 'btn', href: 'https://rocketreach.co/login', target: '_blank', rel: 'noopener' }, 'Open RocketReach'));
+      }
+      box.replaceChildren(...(a ? [a] : []));
+      shown = !!a;
+    }
+    // wait briefly for the extension to announce itself, then show what is missing (if anything)
+    window.addEventListener('ld-ext', render);
+    setTimeout(() => { render(); const m = document.getElementById('main'); if (m && !box.isConnected) m.prepend(box); }, 1500);
+    // while something is missing, keep checking (e.g. after the user logs in to RocketReach in another tab)
+    setInterval(() => { if (shown && document.visibilityState === 'visible') window.postMessage({ source: 'leaddeck', type: 'hi', fresh: true }, location.origin); }, 8000);
+    document.addEventListener('visibilitychange', () => { if (shown && document.visibilityState === 'visible') window.postMessage({ source: 'leaddeck', type: 'hi', fresh: true }, location.origin); });
+  }
+
   async function shell(active) {
     me = await api('/api/auth/me'); csrf = me.csrf;
     connectExtension();
+    extensionAlert();
     const links = [['/', 'Tools', 'tools'], ['/leads', 'Leads', 'leads'], ['/campaigns', 'Campaigns', 'campaigns'], ['/pipeline', 'CRM', 'pipeline'], ['/tasks', 'Tasks', 'tasks'], ['/analytics', 'Analytics', 'analytics'], ['/sync', 'Sync', 'sync']];
     const side = el('aside', {},
       el('div', { class: 'brand' }, logo(), 'LeadDeck'),

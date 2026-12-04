@@ -15,7 +15,11 @@ chrome.alarms.onAlarm.addListener(() => pull());
 chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (!m) return;
   if (m.type === 'pull') pull();
-  if (m.type === 'whoami') { chrome.storage.local.get(['url', 'email', 'token']).then(c => reply({email: c.token ? c.email : '', url: c.url || '', version: VERSION})); return true; }
+  if (m.type === 'whoami') {
+    Promise.all([chrome.storage.local.get(['url', 'email', 'token']), rocketReachLogin(!!m.fresh)])
+      .then(([c, rr]) => reply({email: c.token ? c.email : '', url: c.url || '', version: VERSION, rocketreach: rr}));
+    return true;
+  }
   if (m.type === 'pair' && m.token) {   // sent by content.js, which runs only on this extension's LeadDeck site
     chrome.storage.local.set({url: m.url, token: m.token, email: m.email, last: ''}).then(() => pull());
   }
@@ -36,6 +40,20 @@ async function api(path, body) {
   return d;
 }
 const setLast = t => chrome.storage.local.set({last: new Date().toLocaleTimeString() + ' · ' + t});
+
+// Is this browser logged in to RocketReach? (asked quietly, no tab; remembered for a minute) -> 'in' | 'out' | 'unknown'
+let rrCache = {at: 0, value: 'unknown'};
+async function rocketReachLogin(fresh) {
+  if (!fresh && Date.now() - rrCache.at < 60000) return rrCache.value;
+  let value = 'unknown';
+  try {
+    const r = await withTimeout(fetch('https://rocketreach.co/v1/user', {credentials: 'include'}), 10000, 'RocketReach');
+    const u = await r.json();
+    value = u && u.id && u.email ? 'in' : 'out';   // logged out: no account id or email
+  } catch (e) {}
+  rrCache = {at: Date.now(), value};
+  return value;
+}
 
 async function pull() {
   if (busy) return;
