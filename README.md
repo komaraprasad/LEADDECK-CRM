@@ -99,7 +99,10 @@ On the Sync page, **My RocketReach** lets each user choose how Run enrichment lo
   people up in your browser with your own RocketReach login, using the same calls as RocketReach's "Get Contact
   Info" (premium lookups: no Person Exports on unlimited plans). It sends RocketReach's profiles back and LeadDeck saves them with the same parser as the API. About 25 people a minute,
   RocketReach's own website limit, which the extension never exceeds; it stops on a login page or a bot check.
-  No RocketReach password or session reaches the server. Automating the website may be against RocketReach's terms.
+  No RocketReach password or session reaches the server. The extension is a generic engine: every job carries the lookup recipe (`ENGINE` in
+  `app/rocketreach_routes.py`: RocketReach paths, request body, field names, speed), so most changes reach every user
+  from the server with no reinstall. When the engine itself changes, LeadDeck shows "Update available" (extract the
+  new download over the old folder and click Reload on the extension). Automating the website may be against RocketReach's terms.
 
 ## Security
 

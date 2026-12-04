@@ -406,6 +406,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
         ext = mode == "extension"
         return jsonify(provider=prov.name, method=mode, configured=ext or prov.configured(), extension=ext,
                        extension_online=ext and rr.ext_online(u["id"]), extension_set_up=ext and rr.ext_set_up(u["id"]),
+                       extension_outdated=ext and rr.ext_versions(u["id"])["extension_outdated"],
                        unlimited=not prov.credits_per_lookup,
                        default_credit_cap=settings.enrich_credit_cap, default_lead_cap=settings.enrich_lead_cap)
 

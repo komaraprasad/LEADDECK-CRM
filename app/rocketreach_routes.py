@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import io
+import json
 import pathlib
 import secrets
 import zipfile
@@ -23,6 +24,37 @@ from app.providers.base import Provider
 from app.providers.rocketreach import RocketReach, parse_web_profile
 
 EXTENSION_DIR = pathlib.Path(__file__).resolve().parent.parent / "extension"
+EXTENSION_VERSION = json.loads((EXTENSION_DIR / "manifest.json").read_text(encoding="utf-8"))["version"]
+MIN_EXTENSION = "1.2.0"  # oldest extension that can run ENGINE; older ones are asked to update
+
+# The lookup recipe sent with every job. The extension is a generic engine that follows it, so changes to how
+# RocketReach is called (paths, request body, field names, speed) reach every user from here, with no reinstall.
+ENGINE = {
+    "origin": "https://rocketreach.co", "start_page": "/person",
+    "csrf_cookie": "validation_token", "csrf_header": "x-csrftoken",
+    "balance_path": "/v1/user/balance/", "exports_credit": "9",                    # credits["9"] = Person Exports
+    "search_path": "/v2/services/search/person", "search_link_field": "link", "search_name_field": "name",
+    # the full search body the RocketReach page sends (a shorter body gets HTTP 500 for link searches)
+    "search_base": {"pageSize": 10, "start": 1, "name": "", "id": [], "geo": [], "current_title": [], "normalized_title": [],
+                    "department": [], "management_levels": [], "skills": [], "health_specialization": [], "health_npi": "",
+                    "health_license": "", "health_credentials": [], "employer": [], "company_geo": [], "company_intent": [],
+                    "company_competitors": [], "company_id": [], "company_news_timestamp": [], "company_industry": [],
+                    "company_industry_keywords": [], "company_sic_code": [], "company_naics_code": [], "job_change_signal": [],
+                    "company_news_signal": [], "company_job_posting_signal": [], "contact_method": "", "email_grade": "",
+                    "phone_grade": "", "major": [], "school": [], "degree": [], "contact_info": "", "link": "", "keyword": "",
+                    "exclude_contacts": False, "limit_to_contacts": False},
+    "lookup_path": "/v1/profileList/-1/lookup", "lookup_ids_field": "profile_ids", "lookup_extra": {"tag_ids": []},
+    "profile_path": "/v1/profiles/{id}?pii=true&poll=true",
+    "link_pattern": r"linkedin\.com/in/", "skip_link_pattern": r"/sales/",
+    "per_minute": 25, "concurrency": 8, "batch": 10, "poll_ms": 1000, "poll_max": 25, "retry_wait_ms": 20000,
+}
+
+
+def _ver(v: str) -> tuple:
+    try:
+        return tuple(int(x) for x in str(v).split("."))
+    except ValueError:
+        return (0,)
 EXT_ONLINE_S = 90  # the extension checks in at least every 30 s while the browser is open
 METHODS = ("api", "extension")
 
@@ -73,6 +105,11 @@ def register(app, db, settings, provider, login_required, admin_required, curren
         except ValueError:
             return False
 
+    def ext_versions(uid: int) -> dict:
+        have = SS.get(db, _k(uid, "ext_version")) or ""
+        return {"extension_version": have, "extension_latest": EXTENSION_VERSION,
+                "extension_outdated": bool(SS.get(db, _k(uid, "ext_token_hash"))) and _ver(have or "0") < _ver(EXTENSION_VERSION)}
+
     def provider_for(user: dict):
         """(provider, mode) for this user's runs: their extension, their own key, or the company key."""
         if user_method(user["id"]) == "extension":
@@ -88,7 +125,8 @@ def register(app, db, settings, provider, login_required, admin_required, curren
         c = company()
         return {"method": user_method(user["id"]), "has_own_key": bool(key), "masked": SS.mask(key),
                 "needs_reentry": unreadable and not key, "company_key": bool(c["api_key"]),
-                "extension_connected": bool(SS.get(db, _k(user["id"], "ext_token_hash"))), "extension_online": ext_online(user["id"])}
+                "extension_connected": bool(SS.get(db, _k(user["id"], "ext_token_hash"))), "extension_online": ext_online(user["id"]),
+                **ext_versions(user["id"])}
 
     @app.get("/api/me/rocketreach")
     @login_required
@@ -215,6 +253,9 @@ def register(app, db, settings, provider, login_required, admin_required, curren
                 u = db.one("SELECT id, email, role FROM users WHERE id=?", (uid,))
                 if u:
                     SS.put(db, _k(uid, "ext_seen"), now_iso(), u["email"])
+                    ver = request.headers.get("X-LeadDeck-Ext-Version", "")[:20]
+                    if ver and ver != SS.get(db, _k(uid, "ext_version")):
+                        SS.put(db, _k(uid, "ext_version"), ver, u["email"])
                 return u
         return None
 
@@ -235,7 +276,10 @@ def register(app, db, settings, provider, login_required, admin_required, curren
         u, err = ext_guard()
         if err:
             return err
-        return jsonify(email=u["email"], job=E.claim_next(db, owner=u["email"]))
+        ver = request.headers.get("X-LeadDeck-Ext-Version", "0")
+        if _ver(ver) < _ver(MIN_EXTENSION):  # too old to follow the current recipe: leave the run queued, ask to update
+            return jsonify(email=u["email"], job=None, update_required=True, latest=EXTENSION_VERSION)
+        return jsonify(email=u["email"], job=E.claim_next(db, owner=u["email"]), engine=ENGINE)
 
     @app.post("/api/ext/results")
     def ext_results():
@@ -286,6 +330,7 @@ def register(app, db, settings, provider, login_required, admin_required, curren
     rr = RR()
     rr.provider_for, rr.ext_online, rr.queue = provider_for, ext_online, queue
     rr.ext_set_up = lambda uid: bool(SS.get(db, _k(uid, "ext_token_hash")))
+    rr.ext_versions = ext_versions
     return rr
 
 
