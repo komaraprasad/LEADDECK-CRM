@@ -358,6 +358,8 @@ def campaign_stats(db: Database, cid: int, provider_name: str | None = None) -> 
         out[key] += 1
         out["needs_review"] += v["review"]
     looked = list(latest)
+    if not looked:   # leads, but none looked up yet: all zeros ("IN ()" is not valid SQL)
+        return out
     lph = ",".join("?" for _ in looked)
     kinds: dict[int, set] = {}
     for c in db.query(f"SELECT person_id, kind, verification FROM contact_points WHERE person_id IN ({lph})", looked):

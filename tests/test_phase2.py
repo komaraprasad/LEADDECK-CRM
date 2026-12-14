@@ -788,3 +788,22 @@ def test_unlimited_plan_counts_no_credits_and_is_on_by_default():
     from app.config import get_settings
     assert get_settings({}).rocketreach_unlimited is True
     assert get_settings({"ROCKETREACH_UNLIMITED": "false"}).rocketreach_unlimited is False
+
+
+def test_stats_for_new_campaign_with_leads_but_no_run(wapp):
+    app, _ = wapp
+    c = logged(app); db = app.config["DB"]
+    cid = mkcamp(db, [mkperson(db, "A", "u1"), mkperson(db, "B", "u2")])
+    # SQLite accepts "IN ()" but Postgres (production) rejects it with a syntax error -> 500: fail on it here too
+    real = db.query
+    def strict(sql, params=()):
+        assert "IN ()" not in sql.replace(" ", " "), "empty IN () list: a syntax error on Postgres"
+        return real(sql, params)
+    db.query = strict
+    r = c.get(f"/api/campaigns/{cid}/enrich/stats")
+    db.query = real
+    assert r.status_code == 200
+    s = r.get_json()
+    assert s["campaign_leads"] == 2
+    assert all(s[k] == 0 for k in ("looked_up", "matched", "not_found", "errors", "credits_used", "with_valid_email",
+                                    "with_direct_phone", "company_phone_only", "no_phone_at_all", "needs_review"))

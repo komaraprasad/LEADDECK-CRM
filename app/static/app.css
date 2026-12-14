@@ -277,6 +277,15 @@ button.ghost.busy::after{border-color:rgba(44,53,96,.25);border-top-color:#2c356
 button.ghost.danger-text{color:var(--bad)}button.ghost.danger-text:hover{border-color:#f3b4b7;background:#fff5f5}
 /* scroll containers for wide tables: never push the page sideways */
 .tscroll{overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch}
+/* campaign leads: columns keep a readable width and the table scrolls sideways inside its card instead of squeezing */
+table.camp-leads{min-width:1180px}
+table.camp-leads td{overflow-wrap:break-word;word-break:normal}
+table.camp-leads td:nth-child(1){min-width:170px}table.camp-leads td:nth-child(2){min-width:170px}
+table.camp-leads td:nth-child(3){min-width:150px}table.camp-leads td:nth-child(4){min-width:200px;overflow-wrap:anywhere}
+table.camp-leads td:nth-child(5),table.camp-leads td:nth-child(7){min-width:100px;white-space:nowrap}
+table.camp-leads td:nth-child(6){min-width:140px;white-space:nowrap}
+table.camp-leads td.acts{min-width:300px;max-width:none}
+table.camp-leads td.acts .row{flex-wrap:wrap;gap:6px}table.camp-leads td.acts button{white-space:nowrap}
 .grid2{grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr))}
 .row>*{min-width:0}.grow{flex:1 1 220px}
 /* floating bulk-action bar on Leads */
