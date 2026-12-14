@@ -294,6 +294,16 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
         c["leads"] = L.export_rows(db, ids=ids[:500])
         return jsonify(c)
 
+    @app.delete("/api/campaigns/<int:cid>")
+    @admin_required
+    def campaign_delete(cid):
+        try:
+            return jsonify(L.delete_campaign(db, cid))
+        except KeyError:
+            return jsonify(error="campaign not found"), 404
+        except ValueError as e:
+            return jsonify(error=str(e)), 409
+
     @app.post("/api/campaigns/<int:cid>/leads")
     @login_required
     def campaign_add(cid):

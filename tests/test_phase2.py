@@ -807,3 +807,37 @@ def test_stats_for_new_campaign_with_leads_but_no_run(wapp):
     assert s["campaign_leads"] == 2
     assert all(s[k] == 0 for k in ("looked_up", "matched", "not_found", "errors", "credits_used", "with_valid_email",
                                     "with_direct_phone", "company_phone_only", "no_phone_at_all", "needs_review"))
+
+
+def test_delete_campaign_admin_only_keeps_leads_and_history(wapp):
+    from app.auth import create_user
+    app, _ = wapp
+    db = app.config["DB"]
+    a, b = mkperson(db, "A", "u1"), mkperson(db, "B", "u2")
+    cid = mkcamp(db, [a, b])
+    other = mkcamp(db, [a])
+    run = db.insert("enrichment_runs", {"campaign_id": cid, "provider": "fake", "status": "ok"})
+    create_user(db, "member@example.com", "membersecret1")
+    m = Client(app); m.login("member@example.com", "membersecret1")
+    assert m.delete(f"/api/campaigns/{cid}").status_code == 403                    # not an admin
+    c = logged(app)
+    assert c.delete("/api/campaigns/999").status_code == 404
+    r = c.delete(f"/api/campaigns/{cid}")
+    assert r.status_code == 200 and r.get_json() == {"deleted": cid, "leads_kept": 2}
+    assert db.one("SELECT 1 AS x FROM campaigns WHERE id=?", (cid,)) is None
+    assert db.one("SELECT COUNT(*) AS n FROM campaign_leads WHERE campaign_id=?", (cid,))["n"] == 0
+    assert db.one("SELECT COUNT(*) AS n FROM people WHERE id IN (?, ?)", (a, b))["n"] == 2          # leads kept
+    assert db.one("SELECT 1 AS x FROM enrichment_runs WHERE id=?", (run,))                          # history kept
+    assert db.one("SELECT COUNT(*) AS n FROM campaign_leads WHERE campaign_id=?", (other,))["n"] == 1  # other campaigns untouched
+    assert c.get(f"/api/campaigns/{cid}").status_code == 404
+
+
+def test_delete_campaign_refused_while_run_active(wapp):
+    app, _ = wapp
+    db = app.config["DB"]
+    cid = mkcamp(db, [mkperson(db, "A", "u1")])
+    db.insert("enrichment_runs", {"campaign_id": cid, "provider": "fake", "status": "queued"})
+    c = logged(app)
+    r = c.delete(f"/api/campaigns/{cid}")
+    assert r.status_code == 409 and "still queued or running" in r.get_json()["error"]
+    assert db.one("SELECT 1 AS x FROM campaigns WHERE id=?", (cid,))

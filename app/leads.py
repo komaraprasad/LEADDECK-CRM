@@ -470,5 +470,18 @@ def add_to_campaign(db: Database, cid: int, person_ids: list[int] | None = None,
     return {"added": added, "requested": len(ids)}
 
 
+def delete_campaign(db: Database, cid: int) -> dict:
+    """Delete a campaign and its lead list. The leads themselves (contacts, CRM) are kept, and so is the enrichment
+    history (runs/items), which records what was spent. Refused while one of its runs is queued or running."""
+    if not db.one("SELECT 1 AS x FROM campaigns WHERE id=?", (cid,)):
+        raise KeyError(cid)
+    if db.one("SELECT 1 AS x FROM enrichment_runs WHERE campaign_id=? AND status IN ('queued', 'running')", (cid,)):
+        raise ValueError("an enrichment run for this campaign is still queued or running: wait for it to finish")
+    with db.transaction():
+        n = db.execute("DELETE FROM campaign_leads WHERE campaign_id=?", (cid,)) or 0
+        db.execute("DELETE FROM campaigns WHERE id=?", (cid,))
+    return {"deleted": cid, "leads_kept": n}
+
+
 def campaign_person_ids(db: Database, cid: int) -> list[int]:
     return [r["person_id"] for r in db.query("SELECT person_id FROM campaign_leads WHERE campaign_id=? ORDER BY person_id", (cid,))]

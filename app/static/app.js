@@ -553,7 +553,15 @@ const LD = (() => {
         el('div', { class: 'row', style: 'margin-top:8px' }, cfg.unlimited ? null : el('label', {}, 'Credit cap ', creditCap), el('label', {}, cfg.unlimited ? 'Leads per run ' : 'Lead cap ', leadCap), estBtn, runBtn, runWhy), out, el('div', { style: 'margin-top:10px' }, runs));
       extStatus.watch(runWhy, runGate);
       detail.replaceChildren(enrichCard, el('div', { class: 'card' }, el('div', { class: 'row' }, el('h2', { style: 'margin:0' }, c.name), el('span', { class: 'mut' }, c.lead_count + ' leads'), el('span', { style: 'flex:1' }),
-        el('a', { class: 'btn ghost', href: '/api/campaigns/' + id + '/export.csv' }, 'Export CSV'), el('a', { class: 'btn ghost', href: '/api/campaigns/' + id + '/export.xlsx' }, 'Export Excel')),
+        el('a', { class: 'btn ghost', href: '/api/campaigns/' + id + '/export.csv' }, 'Export CSV'), el('a', { class: 'btn ghost', href: '/api/campaigns/' + id + '/export.xlsx' }, 'Export Excel'),
+        me.role === 'admin' ? el('button', { class: 'ghost danger-text', onclick: async () => {
+          // typed confirmation: deleting cannot be undone (the leads themselves are kept)
+          const typed = prompt('Delete campaign "' + c.name + '"?\n\nIts ' + c.lead_count + ' lead(s) are kept (still on the Leads page, with their contacts and CRM). Only the campaign and its list are removed. This cannot be undone.\n\nType the campaign name to confirm:');
+          if (typed === null) return;
+          if (typed.trim() !== c.name.trim()) { toast('The name did not match: nothing was deleted.', false); return; }
+          try { await api('/api/campaigns/' + id, { method: 'DELETE' }); toast('Campaign "' + c.name + '" deleted; its leads are kept.'); openId = null; detail.replaceChildren(); loadList(); }
+          catch (er) { toast(er.message, false); }
+        } }, 'Delete campaign') : null),
         el('div', { class: 'tscroll', style: 'margin-top:10px' }, el('table', { class: 'camp-leads' }, el('thead', {}, el('tr', {}, ...['Name', 'Title', 'Company', 'Email', 'Email status', 'Phone', 'Type', ''].map(h => el('th', {}, h)))),
           el('tbody', {}, ...c.leads.map(r => el('tr', {}, el('td', {}, nameNode(r, ''), r.do_not_contact ? el('span', { class: 'tag bad', style: 'margin-left:6px' }, 'do not contact') : null), el('td', {}, r.title || r.headline || ''), el('td', {}, r.company_name || ''), el('td', {}, r.email || ''), el('td', {}, statusTag(r)), el('td', {}, r.phone || '', r.company_phone && !r.phone ? el('div', { class: 'mut' }, 'company: ' + r.company_phone) : null), el('td', {}, typeTag(r.lead_type)),
             el('td', { class: 'acts' }, el('div', { class: 'row' },
