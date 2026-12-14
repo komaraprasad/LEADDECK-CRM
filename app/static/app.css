@@ -25,6 +25,15 @@ aside a:hover{background:rgba(255,255,255,.06);color:#eef0ff}aside a:hover svg{t
 aside a.active{background:linear-gradient(90deg,rgba(122,92,255,.28),rgba(122,92,255,.05));color:#fff}
 aside a.active::before{content:'';position:absolute;left:-12px;top:9px;bottom:9px;width:4px;border-radius:0 4px 4px 0;background:var(--aqua);box-shadow:0 0 14px var(--aqua);animation:barIn .35s var(--ease)}
 aside .sp{flex:1}
+aside .rrst{margin:0 8px 6px;color:#aab3d6;background:rgba(255,255,255,.06)}
+.rrst{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;font-weight:600;padding:4px 10px;border-radius:999px;background:#eef1f7;color:#566083;text-decoration:none;white-space:nowrap}
+.rrst .dot{width:8px;height:8px;border-radius:50%;background:currentColor;opacity:.75;flex:none}
+.rrst[hidden]{display:none}.rrst.ok{color:#0b7a5f;background:#e4f7f1}.rrst.warn{color:#b5560c;background:#fff1e3}
+aside .rrst.ok{color:#5fe0bd;background:rgba(18,163,127,.16)}aside .rrst.warn{color:#ffb35c;background:rgba(232,137,12,.16)}
+.rrnote{border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:6px 0 10px;font-size:14.5px;background:var(--surface)}
+.rrnote .row{margin-top:6px;align-items:center}.rrnote ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
+.rrnote.warn{border-color:#f3c98f;background:#fff8ee}.rrnote.bad{border-color:#f3b3b5;background:#fff5f5}.rrnote.ok{border:0;padding:0;background:none}
+.rrnote .ok-text{color:#0b7a5f;font-weight:700}
 aside .who{font-size:12.5px;padding:8px 12px;color:#7480ab;word-break:break-all}
 @keyframes barIn{from{transform:scaleY(.2);opacity:0}}
 /* ---------- page ---------- */
@@ -177,7 +186,7 @@ button[role=tab][aria-selected=true]{background:linear-gradient(180deg,var(--bra
 @media(max-width:900px){
   body{flex-direction:column}
   aside{width:100%;height:auto;position:sticky;top:0;flex-direction:row;align-items:center;overflow-x:auto;padding:8px 10px;gap:4px}
-  aside .brand{padding:0 8px 0 4px;font-size:0}aside .sp,aside .who{display:none}
+  aside .brand{padding:0 8px 0 4px;font-size:0}aside .sp,aside .who,aside .rrst{display:none}
   aside a{padding:9px 11px;font-size:0;gap:0}aside a svg{width:21px;height:21px}aside a.active::before{display:none}
   main{padding:20px 16px 50px}.auth-art{display:none}.col{flex-basis:240px}
 }

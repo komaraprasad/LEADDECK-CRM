@@ -24,7 +24,9 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (m.type === 'pull') pull();
   if (m.type === 'whoami') {
     Promise.all([chrome.storage.local.get(['url', 'email', 'token']), rocketReachLogin(!!m.fresh)])
-      .then(([c, rr]) => reply({email: c.token ? c.email : '', url: c.url || '', version: VERSION, rocketreach: rr}));
+      .then(([c, rr]) => reply({email: c.token ? c.email : '', url: c.url || '', version: VERSION,
+        rocketreach: rr.state, rr_reason: rr.reason, rr_at: rr.at}))
+      .catch(() => reply({version: VERSION, rocketreach: 'unknown', rr_reason: 'check-failed', rr_at: Date.now()}));
     return true;
   }
   if (m.type === 'pair' && m.token) {   // sent by content.js, which runs only on this extension's LeadDeck site
@@ -48,32 +50,31 @@ async function api(path, body) {
 }
 const setLast = t => chrome.storage.local.set({last: new Date().toLocaleTimeString() + ' · ' + t});
 
-// Is this browser logged in to RocketReach? (asked quietly, no tab; remembered for a minute) -> 'in' | 'out' | 'unknown'
-let rrCache = {at: 0, value: 'unknown'};
+// Is this browser logged in to RocketReach? -> {state: 'in' | 'out' | 'unknown', reason, at}
+// 'out' is reported ONLY when a rocketreach.co tab (which always has the login cookie) says so. The extension's own
+// request can arrive without the cookie (tracking prevention, third-party cookie blocking), and then looks exactly
+// like a logged-out visitor, so on its own it never counts as "logged out". Only 'in' is cached (for a minute).
+let rrCache = {at: 0, value: null};
+const isUser = u => !!(u && u.id && u.email);
 async function rocketReachLogin(fresh) {
-  if (!fresh && Date.now() - rrCache.at < 60000) return rrCache.value;
-  let value = 'unknown';
+  if (!fresh && rrCache.value && Date.now() - rrCache.at < 60000) return rrCache.value;
+  const done = (state, reason) => { const v = {state, reason: reason || '', at: Date.now()}; if (state === 'in') rrCache = {at: v.at, value: v}; return v; };
   try {
     const r = await withTimeout(fetch('https://rocketreach.co/v1/user', {credentials: 'include'}), 10000, 'RocketReach');
-    const u = await r.json();
-    value = u && u.id && u.email ? 'in' : 'out';   // logged out: no account id or email
-  } catch (e) {}
-  if (value !== 'in') {
-    // the browser may keep RocketReach's login cookie away from the extension (tracking prevention,
-    // third-party cookie blocking): ask from inside an open RocketReach tab, which is where lookups run anyway
-    try {
-      const tabs = await chrome.tabs.query({url: 'https://rocketreach.co/*'});
-      for (const t of tabs) {
-        const ok = await withTimeout(chrome.scripting.executeScript({target: {tabId: t.id}, world: 'MAIN',
-          func: () => fetch('/v1/user', {credentials: 'include'}).then(r => r.json()).then(u => !!(u && u.id && u.email)).catch(() => null)}), 10000, 'RocketReach')
-          .then(([r]) => r && r.result).catch(() => null);
-        if (ok === true) { value = 'in'; break; }
-        if (ok === false) value = 'out';
-      }
-    } catch (e) {}
+    if (r.ok && isUser(await r.json().catch(() => null))) return done('in');
+  } catch (e) { /* network error or timeout: ask a tab below */ }
+  let tabs = [];
+  try { tabs = await chrome.tabs.query({url: 'https://rocketreach.co/*'}); } catch (e) {}
+  if (!tabs.length) return done('unknown', 'no-tab');
+  let sawOut = false;
+  for (const t of tabs) {
+    const res = await withTimeout(chrome.scripting.executeScript({target: {tabId: t.id}, world: 'MAIN',
+      func: () => fetch('/v1/user', {credentials: 'include'}).then(r => r.json().then(u => ({status: r.status, user: !!(u && u.id && u.email)})).catch(() => ({status: r.status, user: null})))
+        .catch(() => null)}), 10000, 'RocketReach').then(([x]) => x && x.result).catch(() => null);
+    if (res && res.user === true) return done('in');
+    if (res && res.user === false && (res.status === 200 || res.status === 401 || res.status === 403)) sawOut = true;
   }
-  rrCache = {at: Date.now(), value};
-  return value;
+  return sawOut ? done('out') : done('unknown', 'check-failed');
 }
 
 async function pull() {
