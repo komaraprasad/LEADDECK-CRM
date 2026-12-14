@@ -256,7 +256,9 @@ def _where(f: dict):
     if "location" in f:
         w.append("LOWER(COALESCE(p.location,'')) LIKE ? ESCAPE '\\'"); p.append(_like(f["location"]))
     if "title" in f:
-        w.append("(LOWER(COALESCE(p.title,'')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(p.headline,'')) LIKE ? ESCAPE '\\')"); p += [_like(f["title"])] * 2
+        # job title only; the headline counts only for leads that have no title at all (some tools give just a headline)
+        w.append("(LOWER(COALESCE(p.title,'')) LIKE ? ESCAPE '\\' OR (TRIM(COALESCE(p.title,'')) = '' AND LOWER(COALESCE(p.headline,'')) LIKE ? ESCAPE '\\'))")
+        p += [_like(f["title"])] * 2
     if "stage" in f:
         w.append(f"{_STAGE_SQL} = ?"); p.append(f["stage"])
     if "owner" in f:
@@ -329,7 +331,14 @@ def _attach_tools(db: Database, rows: list[dict]) -> list[dict]:
     return rows
 
 
-_SORT_SQL = {"name": "LOWER(COALESCE(p.full_name,''))", "title": "LOWER(COALESCE(p.title, p.headline, ''))", "company": "LOWER(COALESCE(c.name,''))",
+# The name the page shows: the stored name, else the name read from the LinkedIn link ('.../in/Test Person-56' ->
+# 'Test Person 56', close enough to sort by). REPLACE/LOWER/TRIM only (and no literal '%', which breaks Postgres
+# parameter binding), so it is the same on SQLite and Postgres.
+_LINK_NAME = ("TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(COALESCE(p.linkedin_url,'')), 'https://', ''), "
+              "'http://', ''), 'www.', ''), 'in.linkedin.com/in/', ''), 'linkedin.com/in/', ''), '-', ' '), '/', ''))")
+_NAME_KEY = (f"(CASE WHEN TRIM(COALESCE(p.full_name,'')) <> '' THEN LOWER(TRIM(p.full_name)) "
+             f"WHEN COALESCE(p.linkedin_url,'') <> '' THEN {_LINK_NAME} ELSE '' END)")
+_SORT_SQL = {"name": _NAME_KEY, "title": "LOWER(COALESCE(p.title, p.headline, ''))", "company": "LOWER(COALESCE(c.name,''))",
              "location": "LOWER(COALESCE(p.location,''))", "score": SCORE_SQL, "stage": _STAGE_SQL, "last_seen": "p.last_seen"}
 
 
@@ -342,7 +351,10 @@ def list_leads(db: Database, filters: dict, page: int = 1, page_size: int = 50, 
     page, page_size = max(1, page), min(max(1, page_size), 200)
     where, params = _where(f)
     total = db.one(f"SELECT COUNT(*) AS n {_FROM} WHERE {where}", params)["n"]
-    rows = db.query(f"{_SELECT} WHERE {where} ORDER BY {_SORT_SQL[sort]} {direction.upper()}, p.id DESC LIMIT ? OFFSET ?",
+    order = f"{_SORT_SQL[sort]} {direction.upper()}"
+    if sort == "name":   # leads with no name at all go last in both directions
+        order = f"CASE WHEN {_NAME_KEY} = '' THEN 1 ELSE 0 END, " + order
+    rows = db.query(f"{_SELECT} WHERE {where} ORDER BY {order}, p.id DESC LIMIT ? OFFSET ?",
                     [*params, page_size, (page - 1) * page_size])
     return {"items": _attach_tools(db, rows), "total": total, "page": page, "page_size": page_size}
 

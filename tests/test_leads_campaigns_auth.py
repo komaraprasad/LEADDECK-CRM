@@ -107,3 +107,36 @@ def test_reset_admin_changes_existing_admin_login(db):
     assert reset_admin(db, "member@example.com", "x" * 10) is False      # email taken by another user
     assert reset_admin(db, "bad-email", "newsecret12") is False
     assert reset_admin(db, "new@example.com", "short") is False
+
+
+def _people(db):
+    def P(key, **f):
+        return NormalizedRecord("jobharvest", "person", key, {}, f)
+    upsert_records(db, [
+        P("p1", full_name="Zara Khan", title="Java Developer Intern", headline="Aspiring dev | ex-Recruiter friendly | open to work",
+          linkedin_url="https://www.linkedin.com/in/zara-khan"),
+        P("p2", full_name="anil Mehta", title="Senior Recruiter", linkedin_url="https://www.linkedin.com/in/anil-mehta"),
+        P("p3", full_name="Meena Iyer", headline="Technical Recruiter at Initech", linkedin_url="https://www.linkedin.com/in/meena-iyer"),
+        P("p4", linkedin_url="https://www.linkedin.com/in/bharat-rao-4a5b6c"),         # no name: shown as "Bharat Rao · from link"
+        P("p5", linkedin_url="https://in.linkedin.com/in/yusuf-ali-12"),               # no name: "Yusuf Ali · from link"
+        P("p6", full_name="Chitra Das", title="HR Manager", linkedin_url="https://www.linkedin.com/in/chitra-das"),
+    ])
+    # a lead with no name and no LinkedIn link at all (nothing to show as a name)
+    db.insert("people", {"full_name": None, "linkedin_url": None, "lead_type": "unknown", "match_confidence": "high", "last_seen": "2026-01-01"})
+
+
+def test_title_filter_matches_job_title_not_headline(db):
+    _people(db)
+    names = {r["display_name"] for r in L.list_leads(db, {"title": "recruiter"})["items"]}
+    assert "Zara Khan" not in names        # title "Java Developer Intern"; "Recruiter" is only in her headline
+    assert "anil Mehta" in names           # title matches
+    assert "Meena Iyer" in names           # no title at all: her headline still counts
+    # general search may keep matching the headline
+    assert "Zara Khan" in {r["display_name"] for r in L.list_leads(db, {"q": "recruiter"})["items"]}
+
+
+def test_name_sort_uses_displayed_name_ignores_case_empty_last(db):
+    _people(db)
+    shown = lambda d: [r["display_name"] for r in L.list_leads(db, {}, sort="name", direction=d)["items"]]
+    assert shown("asc") == ["anil Mehta", "Bharat Rao", "Chitra Das", "Meena Iyer", "Yusuf Ali", "Zara Khan", None]
+    assert shown("desc") == ["Zara Khan", "Yusuf Ali", "Meena Iyer", "Chitra Das", "Bharat Rao", "anil Mehta", None]

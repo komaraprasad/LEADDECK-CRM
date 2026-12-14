@@ -69,6 +69,18 @@ const LD = (() => {
     return w.length && w.join('').length >= 2 ? w.map(x => x[0].toUpperCase() + x.slice(1).toLowerCase()).join(' ') : null; };
   const nameOf = r => r.full_name || r.display_name || slugName(r.linkedin_url);
   const fromLink = r => !r.full_name && !!nameOf(r);
+  // long text cut at a word, with a "Show more" / "Show less" toggle; short text is returned as it is
+  const shortText = (text, max) => {
+    text = String(text || '');
+    if (text.length <= max) return [text];
+    const cut = text.slice(0, max).replace(/\s+\S*$/, '') + '…';
+    const span = el('span', {}, cut);
+    const btn = el('button', { type: 'button', class: 'lnk', 'aria-expanded': 'false', style: 'background:none;border:0;padding:0 0 0 6px;font:inherit;font-style:normal;font-weight:600;cursor:pointer', onclick: () => {
+      const open = btn.getAttribute('aria-expanded') !== 'true';
+      span.textContent = open ? text : cut; btn.textContent = open ? 'Show less' : 'Show more'; btn.setAttribute('aria-expanded', String(open));
+    } }, 'Show more');
+    return [span, btn];
+  };
   const nameNode = (r, fallback) => fromLink(r)
     ? el('span', { title: 'Name read from the LinkedIn link: the tool gave no name. Enrichment fills in the real name.' }, nameOf(r), el('span', { class: 'mut', style: 'font-weight:500;font-size:.8em' }, ' · from link'))
     : (r.full_name || fallback);
@@ -759,7 +771,7 @@ const LD = (() => {
             d.comment_count > 1 ? ' · ' + d.comment_count + ' comments' : null,
             d.comment ? el('div', { style: 'margin-top:4px;padding:6px 10px;border-left:3px solid #c7d2fe;font-style:italic;white-space:pre-wrap;max-height:7.5em;overflow:auto' }, '“' + d.comment + '”') : null,
             d.comment_emails ? el('div', { style: 'margin-top:4px', title: 'Written in their comments. May be theirs or a colleague’s: check before using.' }, '✉ Other emails in their comments: ', d.comment_emails) : null) : null,
-          d.headline && d.title && d.headline.toLowerCase() !== d.title.toLowerCase() ? el('div', { class: 'mut', style: 'font-size:13px;font-style:italic' }, d.headline) : null,
+          d.headline && d.title && d.headline.toLowerCase() !== d.title.toLowerCase() ? el('div', { class: 'mut', style: 'font-size:13px;font-style:italic' }, ...shortText(d.headline, 160)) : null,
           (d.search_role || d.experience || d.open_to_work) ? el('div', { class: 'mut', style: 'font-size:13px' }, '🎯 ' + [d.search_role ? 'Searched for: ' + d.search_role : '', d.experience ? d.experience + ' experience' : '', d.open_to_work ? 'Open to work: ' + d.open_to_work : '', d.qualification].filter(Boolean).join(' · ')) : null,
           d.skills ? el('div', { class: 'mut', style: 'font-size:13px' }, '🛠 Skills: ' + d.skills) : null,
           d.hiring_for ? el('div', { class: 'mut', style: 'font-size:13px' }, '💼 Hiring for: ',d.job_url ? el('a', { class: 'lnk', href: d.job_url, target: '_blank', rel: 'noopener noreferrer' }, d.hiring_for + ' ↗') : d.hiring_for) : null,
