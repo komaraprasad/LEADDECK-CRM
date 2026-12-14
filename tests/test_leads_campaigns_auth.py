@@ -140,3 +140,53 @@ def test_name_sort_uses_displayed_name_ignores_case_empty_last(db):
     shown = lambda d: [r["display_name"] for r in L.list_leads(db, {}, sort="name", direction=d)["items"]]
     assert shown("asc") == ["anil Mehta", "Bharat Rao", "Chitra Das", "Meena Iyer", "Yusuf Ali", "Zara Khan", None]
     assert shown("desc") == ["Zara Khan", "Yusuf Ali", "Meena Iyer", "Chitra Das", "Bharat Rao", "anil Mehta", None]
+
+
+def _email_cases(db):
+    """Fictional leads, one per email situation."""
+    def P(tool, key, **f):
+        return NormalizedRecord(tool, "person", key, {}, f)
+    upsert_records(db, [
+        P("jobharvest", "e1", full_name="Tool Email", email="tool@acme.example", linkedin_url="https://www.linkedin.com/in/e1"),
+        P("jobharvest", "e2", full_name="Valid Found", linkedin_url="https://www.linkedin.com/in/e2"),
+        P("jobharvest", "e3", full_name="Unverified Found", linkedin_url="https://www.linkedin.com/in/e3"),
+        P("talentpulse", "e4", full_name="Invalid Only", linkedin_url="https://www.linkedin.com/in/e4"),
+        P("talentpulse", "e5", full_name="Tool Email Bounced", email="gone@acme.example", linkedin_url="https://www.linkedin.com/in/e5"),
+        P("talentpulse", "e6", full_name="No Email", linkedin_url="https://www.linkedin.com/in/e6"),
+        P("hiringbadge", "e7", full_name="Personal Unverified", linkedin_url="https://www.linkedin.com/in/e7"),
+    ])
+    pid = {r["full_name"]: r["id"] for r in db.query("SELECT id, full_name FROM people")}
+    def cp(name, value, verification, primary=0, line_type=None):
+        db.insert("contact_points", {"person_id": pid[name], "kind": "email", "value": value, "provider": "rocketreach",
+                                     "verification": verification, "is_primary": primary, "line_type": line_type})
+    cp("Valid Found", "valid@acme.example", "valid", 1); db.update("people", pid["Valid Found"], {"email": "valid@acme.example"})
+    cp("Unverified Found", "maybe@acme.example", "unknown", 1)          # never copied to the Email field (not valid)
+    cp("Invalid Only", "bad@acme.example", "invalid")
+    cp("Tool Email Bounced", "gone@acme.example", "invalid")
+    cp("Personal Unverified", "someone@gmail.example", "unverified", 1, "personal")
+    return pid
+
+
+def test_has_email_is_one_definition_everywhere(db):
+    from app import analytics as A
+    pid = _email_cases(db)
+    want = {"Tool Email", "Valid Found", "Unverified Found", "Personal Unverified"}
+    got = {r["display_name"] for r in L.list_leads(db, {"has_email": "true"}, page_size=200)["items"]}
+    assert got == want                                                   # Leads filter
+    assert {r["display_name"] for r in L.export_rows(db, {"has_email": "true"})} == want   # exports
+    ov = A.overview(db)
+    assert ov["leads"]["has_email"] == len(want)                         # Analytics total
+    per_tool = {s["tool"]: s.get("has_email") for s in ov["sources"]}
+    for tool in ("jobharvest", "talentpulse", "hiringbadge"):            # Analytics per tool == Leads filter per tool
+        assert per_tool[tool] == L.list_leads(db, {"has_email": "true", "tool": tool})["total"], tool
+    assert per_tool["jobharvest"] == 3 and per_tool["talentpulse"] == 0 and per_tool["hiringbadge"] == 1
+
+
+def test_unverified_email_is_shown_when_email_field_is_empty(db):
+    _email_cases(db)
+    rows = {r["display_name"]: r for r in L.list_leads(db, {}, page_size=200)["items"]}
+    assert rows["Unverified Found"]["email"] == "maybe@acme.example" and rows["Unverified Found"]["email_status"] == "unknown"
+    assert rows["Personal Unverified"]["email"] == "someone@gmail.example"
+    assert rows["Invalid Only"]["email"] in (None, "")                   # an invalid email is never shown as the email
+    assert rows["Tool Email"]["email"] == "tool@acme.example"            # a tool's email is unchanged
+    assert db.one("SELECT email FROM people WHERE full_name='Unverified Found'")["email"] is None   # display only, nothing stored

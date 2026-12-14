@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta, timezone
 from app import crm
 from app.config import TOOL_LABELS
 from app.db import Database
-from app.leads import SCORE_SQL, _FROM, _VALID_EMAIL
+from app.leads import SCORE_SQL, _FROM, _VALID_EMAIL, HAS_EMAIL_SQL
 
 RANGES = (7, 30, 90)
 DEFAULT_DAYS = 30
@@ -215,7 +215,7 @@ def overview(db: Database, days: int = DEFAULT_DAYS, now: datetime | None = None
             "enrichment": enrichment, "crm": crm_block, "tasks": tasks, "outreach": outreach, "sources": sources}
 
 
-_HAS_EMAIL = ("(COALESCE(p.email,'') <> '' OR EXISTS (SELECT 1 FROM contact_points x WHERE x.person_id = p.id AND x.kind='email'))")
+_HAS_EMAIL = HAS_EMAIL_SQL   # the same definition as the Leads "Has email" filter and exports
 _HAS_PHONE = ("(COALESCE(p.phone,'') <> '' OR EXISTS (SELECT 1 FROM contact_points x WHERE x.person_id = p.id AND x.kind='phone'))")
 _ENRICHED = "EXISTS (SELECT 1 FROM enrichment_items i WHERE i.person_id = p.id AND i.status='matched')"
 

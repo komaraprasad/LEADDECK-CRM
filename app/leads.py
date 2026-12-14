@@ -20,6 +20,12 @@ SCORE_SQL = (f"(CASE WHEN {_VALID_EMAIL} THEN 50 WHEN COALESCE(p.email,'') <> ''
              f" + CASE WHEN COALESCE(p.phone,'') <> '' THEN 35 WHEN {_COMPANY_PHONE} THEN 10 ELSE 0 END"
              " + CASE WHEN (SELECT COUNT(DISTINCT s.tool) FROM lead_sources s WHERE s.person_id = p.id) >= 2 THEN 15 ELSE 0 END)")
 _STAGE_SQL = "COALESCE(cl.stage, 'new')"
+# "Has email", one definition for Analytics, the Leads filter and exports: at least one of the person's own emails
+# that is not marked invalid -- the tool's email (unless a check marked that address invalid) or any email a
+# provider found (valid, unverified/unknown, work or personal). Emails seen in comments are not the person's own.
+HAS_EMAIL_SQL = ("((COALESCE(TRIM(p.email),'') <> '' AND NOT EXISTS (SELECT 1 FROM contact_points xi WHERE xi.person_id = p.id "
+                 "AND xi.kind='email' AND xi.verification='invalid' AND LOWER(xi.value) = LOWER(TRIM(p.email)))) "
+                 "OR EXISTS (SELECT 1 FROM contact_points x WHERE x.person_id = p.id AND x.kind='email' AND x.verification <> 'invalid'))")
 _FROM = "FROM people p LEFT JOIN companies c ON c.id = p.company_id LEFT JOIN crm_leads cl ON cl.person_id = p.id"
 
 
@@ -273,7 +279,7 @@ def _where(f: dict):
     elif f.get("dnc") == "only":
         w.append("p.do_not_contact = 1")
     if _truthy(f.get("has_email", "")):
-        w.append("(p.email IS NOT NULL AND p.email <> '')")
+        w.append(HAS_EMAIL_SQL)
     if _truthy(f.get("has_phone", "")):
         w.append("(p.phone IS NOT NULL AND p.phone <> '')")
     return " AND ".join(w), p
@@ -325,6 +331,10 @@ def _attach_tools(db: Database, rows: list[dict]) -> list[dict]:
         r["company_phone"] = cphone.get(r["id"], "")
         r["quality"] = quality_band(r.get("score") or 0)
         r["tools"] = sorted(tools.get(r["id"], []))
+        if not (r.get("email") or "").strip() and mine["email"]:
+            # nothing in the Email field, but a provider found an email that is not invalid (e.g. unverified):
+            # show the best one, so a lead counted as "has email" never shows a blank Email column (display only)
+            r["email"] = mine["email"][0]["value"]
         r["email_status"] = status.get((r["id"], (r.get("email") or "").strip().lower()), "")
         _display(r)
     _job_locations(db, rows)
