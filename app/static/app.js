@@ -229,8 +229,8 @@ const LD = (() => {
       } else if (state === 'outdated') {
         node.className = 'rrnote warn';
         kids = [el('div', {}, el('span', { class: 'ok-text' }, 'Extension connected ✓'), ' · ', el('b', {}, 'update needed (' + (x.version || 'old') + ' → ' + cfg.extension_latest + ')')),
-          el('ol', {}, el('li', {}, 'Click Download update and Extract All into the same folder as before (replace the files).'),
-            el('li', {}, 'In edge://extensions click Reload ↻ on "LeadDeck – RocketReach lookups".'),
+          el('ol', {}, el('li', {}, 'Click Download update, then right-click the new leaddeck-extension.zip → Extract All into the same folder as before (replace the files). Not sure which folder? Click Details on the extension in edge://extensions or chrome://extensions: it shows the folder.'),
+            el('li', {}, 'In edge://extensions (or chrome://extensions) click Reload ↻ on "LeadDeck – RocketReach lookups"; it should then show ' + cfg.extension_latest + '.'),
             el('li', {}, 'Make sure you are logged in to rocketreach.co in this browser (keep that tab open), then click Check again.')),
           el('div', { class: 'row' }, download('Download update'), rrLink(), again('Check again'), when)];
       } else if (state === 'signin') {
