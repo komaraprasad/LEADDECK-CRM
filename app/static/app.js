@@ -656,36 +656,16 @@ const LD = (() => {
     const card = el('div', { class: 'card', id: 'my-rocketreach' });
     let s = {};
     try { s = await api('/api/me/rocketreach'); } catch (x) { card.append(el('div', { class: 'mut' }, x.message)); return card; }
-    const steps = () => el('ol', { class: 'mut', style: 'margin:10px 0 0;padding-left:18px;line-height:1.7' },
-      el('li', {}, 'Click Download extension, then right-click the file → Extract All.'),
-      el('li', {}, 'Open chrome://extensions (or edge://extensions), turn on Developer mode, click Load unpacked and pick the extracted leaddeck-extension folder (the one with manifest.json inside).'),
-      el('li', {}, 'Come back to this page and refresh it. LeadDeck finds the extension and connects it to your account by itself.'),
-      el('li', {}, 'Stay logged in to rocketreach.co in the same browser.'));
-    const download = (label, ghost) => el('a', { class: 'btn' + (ghost ? ' ghost' : ''), href: '/extension.zip' }, label);
     const intro = el('div', { class: 'mut', style: 'margin:-4px 0 10px' }, 'Run enrichment looks people up with your own RocketReach login, in your browser, through the LeadDeck extension. No credits or Person Exports are used on plans with unlimited lookups; about 25 people a minute.');
-    const installedHere = document.documentElement.dataset.leaddeckExtension === '1';
-    if (s.extension_outdated) {
-      card.append(el('h3', { style: 'margin-top:0' }, 'My RocketReach · update the extension'), intro,
-        el('div', { class: 'row' }, el('span', { class: 'tag bad' }, 'Update available · ' + (s.extension_version || 'old') + ' → ' + s.extension_latest), download('Download update')),
-        el('ol', { class: 'mut', style: 'margin:10px 0 0;padding-left:18px;line-height:1.7' },
-          el('li', {}, 'Click Download update, right-click the file → Extract All, and extract it into the same leaddeck-extension folder as before (replace the files).'),
-          el('li', {}, 'Open edge://extensions (or chrome://extensions) and click Reload ↻ on "LeadDeck – RocketReach lookups". Your connection is kept.')));
-    } else if (s.extension_online || (installedHere && s.extension_connected)) {
-      card.append(el('h3', { style: 'margin-top:0' }, 'My RocketReach'), intro,
-        el('div', { class: 'row' }, el('span', { class: 'tag cand' }, 'Connected · ready'), el('span', { class: 'mut' }, 'Your extension is active in a browser. Run enrichment from any campaign.')));
-    } else if (installedHere) {
-      card.append(el('h3', { style: 'margin-top:0' }, 'My RocketReach'), intro,
-        el('div', { class: 'row' }, el('span', { class: 'tag' }, 'Extension found · connecting…')),
-        el('div', { class: 'mut', style: 'margin-top:6px' }, 'The extension is installed in this browser and connects itself in a moment.'));
-    } else if (s.extension_connected) {
-      const more = el('details', { style: 'margin-top:10px' }, el('summary', { class: 'mut', style: 'cursor:pointer' }, 'Using a different computer or browser? Install it there'), download('Download extension', true), steps());
-      card.append(el('h3', { style: 'margin-top:0' }, 'My RocketReach'), intro,
-        el('div', { class: 'row' }, el('span', { class: 'tag' }, 'Extension set up · not active right now')),
-        el('div', { class: 'mut', style: 'margin-top:6px' }, 'Open the Chrome or Edge where you installed the LeadDeck extension (it checks in within 30 seconds), and stay logged in to rocketreach.co there.'), more);
-    } else {
-      card.append(el('h3', { style: 'margin-top:0' }, 'My RocketReach · set up the extension'), intro,
-        el('div', { class: 'row' }, el('span', { class: 'tag bad' }, 'Extension not installed'), download('Download extension')), steps());
-    }
+    // the same per-browser status as the sidebar and the campaign Enrich card, so they always agree
+    const other = el('div', { class: 'mut', style: 'margin-top:6px' });
+    extStatus.watch(other, () => {
+      // the server saw the extension check in recently, but it is not in THIS browser: say where runs can go
+      const st = extStatus.info().state;
+      other.hidden = !(s.extension_online && st === 'missing');
+      other.textContent = 'Your extension is also active in another browser (it checked in within the last 90 seconds); runs you start can use that one. To run from this browser too, install it here.';
+    });
+    card.append(el('h3', { style: 'margin-top:0' }, 'My RocketReach'), intro, extStatusNotice(), other);
     return card;
   }
 
