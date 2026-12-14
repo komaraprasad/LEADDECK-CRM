@@ -646,9 +646,16 @@ const LD = (() => {
         el('div', { class: 'tscroll' }, el('table', {}, el('thead', {}, el('tr', {}, ...['Started', 'Tool', 'Status', 'Counts', 'First error'].map(h => el('th', {}, h)))), hist))));
     main.append(await myRocketReachCard());
     if (me.role === 'admin') {
-      const e = el('input', { type: 'email', placeholder: 'new user email' }), p = el('input', { type: 'password', placeholder: 'password (8+ chars)' }), ub = el('div');
-      main.append(el('div', { class: 'card' }, el('h3', { style: 'margin-top:0' }, 'Add a user'), el('div', { class: 'mut', style: 'margin:-4px 0 10px' }, 'They sign in with this email and password. To reset a password later, use scripts/manage_user.py.'), el('div', { class: 'row' }, e, p, el('button', { class: 'ghost', onclick: ev => busy(ev.currentTarget, async () => {
-        try { await api('/api/users', { method: 'POST', json: { email: e.value, password: p.value } }); msg(ub, 'User added.', true); e.value = ''; p.value = ''; } catch (x) { msg(ub, x.message); } }) }, 'Add')), ub));
+      const e = el('input', { type: 'email', name: 'ld-new-user-email', autocomplete: 'off', placeholder: 'new user email' }), p = el('input', { type: 'password', name: 'ld-new-user-password', autocomplete: 'new-password', placeholder: 'password (8+ chars)' }), ub = el('div'), ulist = el('tbody');
+      const loadUsers = async () => { try { const r = await api('/api/users'); ulist.replaceChildren(...r.users.map(u => el('tr', {}, el('td', {}, u.email), el('td', {}, u.role), el('td', { class: 'nw mut' }, (u.created_at || '').slice(0, 10))))); } catch (x) { msg(ub, x.message); } };
+      const add = ev => busy(ev.currentTarget, async () => {
+        if (e.value.trim().toLowerCase() === me.email.toLowerCase()) { msg(ub, 'That is your own admin login (filled in by the browser). Enter the new person’s email.'); return; }
+        try { await api('/api/users', { method: 'POST', json: { email: e.value, password: p.value } }); msg(ub, 'User added: ' + e.value.trim().toLowerCase(), true); e.value = ''; p.value = ''; loadUsers(); } catch (x) { msg(ub, x.message); } });
+      main.append(el('div', { class: 'card' }, el('h3', { style: 'margin-top:0' }, 'Add a user'), el('div', { class: 'mut', style: 'margin:-4px 0 10px' }, 'They sign in with this email and password. To reset a password later, use scripts/manage_user.py.'), el('div', { class: 'row' }, e, p, el('button', { class: 'ghost', onclick: add }, 'Add')), ub,
+        el('div', { class: 'tscroll', style: 'margin-top:10px' }, el('table', {}, el('thead', {}, el('tr', {}, ...['User', 'Role', 'Added'].map(h => el('th', {}, h)))), ulist))));
+      // browsers may autofill the saved admin login after render; clear it
+      setTimeout(() => { if (e.value.trim().toLowerCase() === me.email.toLowerCase()) { e.value = ''; p.value = ''; } }, 600);
+      loadUsers();
     }
     await load();
   }

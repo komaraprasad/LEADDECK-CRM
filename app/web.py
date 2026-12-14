@@ -196,6 +196,12 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
         session.setdefault("csrf", secrets.token_hex(16))
         return jsonify(email=u["email"], role=u["role"], csrf=session["csrf"])
 
+    @app.get("/api/users")
+    @admin_required
+    def list_users():
+        rows = db.query("SELECT id, email, role, created_at FROM users ORDER BY id")
+        return jsonify(users=[dict(r) for r in rows])
+
     @app.post("/api/users")
     @admin_required
     def add_user():

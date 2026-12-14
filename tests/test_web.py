@@ -145,6 +145,10 @@ def test_users_admin_only_and_formula_export(cl, app):
     assert cl.post("/api/users", json={"email": "u@example.com", "password": "password12"}).status_code == 201
     u = Client(app); assert u.login("u@example.com", "password12").status_code == 200
     assert u.post("/api/users", json={"email": "z@example.com", "password": "password12"}).status_code == 403
+    assert u.get("/api/users").status_code == 403
+    lst = cl.get("/api/users").get_json()["users"]
+    assert "u@example.com" in [x["email"] for x in lst] and all("password_hash" not in x for x in lst)
+    assert cl.post("/api/users", json={"email": "U@example.com", "password": "password12"}).status_code == 400  # duplicate
     db = app.config["DB"]
     from app.merge import upsert_records, NormalizedRecord
     upsert_records(db, [NormalizedRecord("talentpulse", "person", "t", {}, {"full_name": "Evil", "headline": "=HYPERLINK(\"http://x\",\"y\")", "linkedin_url": "https://www.linkedin.com/in/evil"})])
