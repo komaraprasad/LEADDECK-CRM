@@ -211,6 +211,7 @@ const LD = (() => {
       const again = (label) => el('button', { class: 'ghost', disabled: checking, onclick: () => extStatus.check() }, checking ? 'Checking…' : label);
       const when = el('span', { class: 'mut', style: 'font-size:13px' }, checking ? '' : ago);
       const download = label => el('a', { class: 'btn', href: '/extension.zip' }, label);
+      const rrLink = () => el('a', { class: 'btn ghost', href: 'https://rocketreach.co/login', target: '_blank', rel: 'noopener' }, 'Open RocketReach');
       let kids = [];
       node.className = 'rrnote';
       if (state === 'off') { node.hidden = true; return; }
@@ -222,14 +223,16 @@ const LD = (() => {
           el('div', { class: 'mut' }, 'Run enrichment looks people up with your own RocketReach login through the free LeadDeck extension.'),
           el('ol', {}, el('li', {}, 'Click Download extension, then right-click the file → Extract All.'),
             el('li', {}, 'Open edge://extensions (or chrome://extensions), turn on Developer mode, click Load unpacked and pick the extracted folder.'),
+            el('li', {}, 'Log in to rocketreach.co in this same browser and keep that tab open.'),
             el('li', {}, 'Come back here and click Check again.')),
-          el('div', { class: 'row' }, download('Download extension'), again('Check again'), when)];
+          el('div', { class: 'row' }, download('Download extension'), rrLink(), again('Check again'), when)];
       } else if (state === 'outdated') {
         node.className = 'rrnote warn';
         kids = [el('div', {}, el('span', { class: 'ok-text' }, 'Extension connected ✓'), ' · ', el('b', {}, 'update needed (' + (x.version || 'old') + ' → ' + cfg.extension_latest + ')')),
           el('ol', {}, el('li', {}, 'Click Download update and Extract All into the same folder as before (replace the files).'),
-            el('li', {}, 'In edge://extensions click Reload ↻ on "LeadDeck – RocketReach lookups".')),
-          el('div', { class: 'row' }, download('Download update'), again('Check again'), when)];
+            el('li', {}, 'In edge://extensions click Reload ↻ on "LeadDeck – RocketReach lookups".'),
+            el('li', {}, 'Make sure you are logged in to rocketreach.co in this browser (keep that tab open), then click Check again.')),
+          el('div', { class: 'row' }, download('Download update'), rrLink(), again('Check again'), when)];
       } else if (state === 'signin') {
         node.className = 'rrnote warn';
         kids = [el('div', {}, el('span', { class: 'ok-text' }, 'Extension connected ✓'), ' · ', el('b', {}, 'RocketReach: sign in needed')),
