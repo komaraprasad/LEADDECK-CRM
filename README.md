@@ -23,15 +23,16 @@ The Excel export has a sheet per tool with that tool's own columns (built from e
 ## How data flows
 
 1. **Sync** reads each tool's API (read-only; LeadDeck never writes to the tools). One tool failing never stops the others; one bad row is skipped, never fatal.
-2. **Mappers** (`app/mappers/`) turn each tool's payload into common records. Placeholder text such as "Not available" is treated as empty; timestamps are converted to UTC.
-3. **Merge** (`app/merge.py`) matches people on the normalized LinkedIn URL. A value is never replaced by a blank; the newer non-empty value wins; every source row is kept in `lead_sources`. Matches on name + company only stay within one tool and are marked "low match".
-4. **Enrichment** (`app/enrich.py`, `app/providers/rocketreach.py`) looks up selected leads. Existing contact data is never overwritten; every value found is stored with its provider, grade and verification. A wrong-person guard compares names before anything is saved.
-5. **CRM** (`app/crm.py`) moves leads forward automatically (New → Enriched → Ready to contact) and records every change in the lead's timeline.
+2. **Mappers** (`backend/mappers/`) turn each tool's payload into common records. Placeholder text such as "Not available" is treated as empty; timestamps are converted to UTC.
+3. **Merge** (`backend/merge.py`) matches people on the normalized LinkedIn URL. A value is never replaced by a blank; the newer non-empty value wins; every source row is kept in `lead_sources`. Matches on name + company only stay within one tool and are marked "low match".
+4. **Enrichment** (`backend/enrich.py`, `backend/providers/rocketreach.py`) looks up selected leads. Existing contact data is never overwritten; every value found is stored with its provider, grade and verification. A wrong-person guard compares names before anything is saved.
+5. **CRM** (`backend/crm.py`) moves leads forward automatically (New → Enriched → Ready to contact) and records every change in the lead's timeline.
 
 ## Project layout
 
 ```
-app/
+frontend/           What users see: the HTML pages, app.js, app.css
+backend/            The Python code
   web.py            Flask app: auth, leads, campaigns, sync, enrichment, export routes
   auth.py           Password hashing, users, admin reset
   rocketreach_routes.py  Each user's RocketReach connection and the browser extension's API
@@ -50,7 +51,6 @@ app/
   crm.py            Pipeline rules, tasks, notes, timeline, board
   analytics.py      Read-only analytics
   exporter.py       CSV / Excel export; importer.py reads a tool's own export file
-  static/           HTML pages, app.js, app.css
 extension/          The LeadDeck browser extension (Chrome / Edge), downloaded by users from the Sync page
 scripts/            init_env.py (local .env), manage_user.py (add user / reset password),
                     ci_failures_to_annotations.py (CI)
@@ -107,7 +107,7 @@ On the Sync page, **My RocketReach** lets each user choose how Run enrichment lo
   and stops on a login page or a bot check. Each run's note records the Person Exports before and after, and where
   the time went.
   No RocketReach password or session reaches the server. The extension is a generic engine: every job carries the lookup recipe (`ENGINE` in
-  `app/rocketreach_routes.py`: RocketReach paths, request body, field names, speed), so most changes reach every user
+  `backend/rocketreach_routes.py`: RocketReach paths, request body, field names, speed), so most changes reach every user
   from the server with no reinstall. When the engine itself changes, LeadDeck shows "Update available" (extract the
   new download over the old folder and click Reload on the extension). Automating the website may be against RocketReach's terms.
 

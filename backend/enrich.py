@@ -1,9 +1,9 @@
 """Enrichment orchestration: eligibility, estimate, capped run, contact points, ledger, compliance."""
 from __future__ import annotations
-from app.db import Database, now_iso
-from app.leads import campaign_person_ids
-from app.normalize import normalize_name
-from app.providers.base import Provider, ProviderError, ProviderResult
+from backend.db import Database, now_iso
+from backend.leads import campaign_person_ids
+from backend.normalize import normalize_name
+from backend.providers.base import Provider, ProviderError, ProviderResult
 
 _RANK = {"valid": 3, "unknown": 2, "unverified": 1, "invalid": 0}
 _GRADE = {"A": 5, "A-": 4, "B": 3, "C": 2, "D": 1, "F": 0}
@@ -212,7 +212,7 @@ def record_one(db: Database, provider: Provider, p: dict, res: ProviderResult, r
     with db.transaction():
         if res.status == "matched":
             _store(db, p, provider, res)
-        from app import crm
+        from backend import crm
         crm.ensure_lead(db, p["id"])
         db.insert("enrichment_items", {"run_id": run_id, "person_id": p["id"], "provider": provider.name, "status": res.status,
                                        "credits_used": res.credits_used, "error": res.error, "raw_shape": res.shape, "match_note": item_note, "created_at": now_iso()})
@@ -301,7 +301,7 @@ def set_do_not_contact(db: Database, pid: int, flag: bool, reason: str | None = 
         raise KeyError(pid)
     db.update("people", pid, {"do_not_contact": 1 if flag else 0, "dnc_reason": (reason or "").strip() or None if flag else None})
     if db.one("SELECT 1 AS x FROM crm_leads WHERE person_id=?", (pid,)):
-        from app import crm
+        from backend import crm
         crm.refresh_readiness(db, pid)
 
 

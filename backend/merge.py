@@ -7,9 +7,9 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from app.db import Database, now_iso
-from app.normalize import normalize_person_url, normalize_company_url, normalize_domain, normalize_name
-from app.records import NormalizedRecord  # re-exported for callers
+from backend.db import Database, now_iso
+from backend.normalize import normalize_person_url, normalize_company_url, normalize_domain, normalize_name
+from backend.records import NormalizedRecord  # re-exported for callers
 
 LEAD_TYPES = ("candidate", "employer_contact", "unknown")
 

@@ -1,4 +1,4 @@
-from app.mappers import talentpulse, hiringbadge, commentminer, jobharvest
+from backend.mappers import talentpulse, hiringbadge, commentminer, jobharvest
 
 MAPPERS = {
     "talentpulse": talentpulse.map_payload,

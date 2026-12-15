@@ -1,7 +1,7 @@
 """Hiring Badge Finder GET /api/leads and its export columns -> employer contacts."""
 from __future__ import annotations
-from app.records import NormalizedRecord, MapResult
-from app.mappers.base import norm_row, rows_from, pick, parse_dt
+from backend.records import NormalizedRecord, MapResult
+from backend.mappers.base import norm_row, rows_from, pick, parse_dt
 
 TOOL = "hiringbadge"
 

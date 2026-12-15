@@ -1,6 +1,6 @@
 """Analytics: numbers come straight from stored data, are read-only, and stay honest when there is nothing to show."""
 from datetime import datetime, timedelta, timezone
-from app import analytics as A, crm
+from backend import analytics as A, crm
 from tests.test_phase2 import mkcamp
 from tests.test_crm import wapp, logged  # noqa: F401  (fixtures)
 from tests.test_ux import person
@@ -130,7 +130,7 @@ def test_api_requires_login_and_returns_json(wapp):
 
 def test_compare_previous_period_and_lead_flow():
     from datetime import datetime, timedelta, timezone
-    from app.db import Database
+    from backend.db import Database
     db = Database("sqlite:///:memory:"); db.init_schema()
     now = datetime(2026, 11, 17, 12, tzinfo=timezone.utc)
     for days_ago in (1, 2, 10, 40):   # three in the last 30 days, one in the 30 days before
@@ -143,7 +143,7 @@ def test_compare_previous_period_and_lead_flow():
 
 def test_overdue_uses_the_viewers_local_date():
     from datetime import datetime, timezone
-    from app.db import Database
+    from backend.db import Database
     db = Database("sqlite:///:memory:"); db.init_schema()
     db.insert("tasks", {"person_id": 1, "title": "call", "due_at": "2026-11-17"})
     now = datetime(2026, 11, 17, 20, tzinfo=timezone.utc)   # 17 Nov in UTC, already 18 Nov in India

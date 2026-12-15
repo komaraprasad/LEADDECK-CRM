@@ -1,8 +1,8 @@
 """CommentMiner GET /api/posts/combined -> commenters (type unknown)."""
 from __future__ import annotations
 import re
-from app.records import NormalizedRecord, MapResult
-from app.mappers.base import norm_row, rows_from, pick, parse_dt
+from backend.records import NormalizedRecord, MapResult
+from backend.mappers.base import norm_row, rows_from, pick, parse_dt
 
 TOOL = "commentminer"
 _SQUASH = lambda s: re.sub(r"[^a-z0-9]", "", (s or "").lower())
@@ -111,7 +111,7 @@ def split_emails(given, comment_texts, website) -> tuple:
     addresses ("a@x.com, b@gmail.com"); all are the lead's. The main one (used for enrichment / CRM) is the first,
     except that a work address on the lead's own company website beats a personal mailbox. Addresses found only in
     comments, not in the email field, are listed separately: they may be a colleague's."""
-    from app.enrich import PERSONAL_EMAIL_DOMAINS
+    from backend.enrich import PERSONAL_EMAIL_DOMAINS
     given_list = _emails_in(given)
     found = []
     for t in comment_texts:

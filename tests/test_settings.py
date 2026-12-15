@@ -1,9 +1,9 @@
 import json
-from app import auth, settings_store as SS
-from app.config import Settings
-from app.db import Database
-from app.providers.rocketreach import RocketReach
-from app.web import create_app
+from backend import auth, settings_store as SS
+from backend.config import Settings
+from backend.db import Database
+from backend.providers.rocketreach import RocketReach
+from backend.web import create_app
 from tests.test_web import Client, PW, routes
 
 KEY = "rrkey1234567890abcdef"

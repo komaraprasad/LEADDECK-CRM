@@ -2,8 +2,8 @@
 from __future__ import annotations
 import json
 from flask import jsonify, request
-from app import leads as L
-from app.db import Database, now_iso
+from backend import leads as L
+from backend.db import Database, now_iso
 
 PAGES = ("leads",)
 MAX_PER_USER = 50

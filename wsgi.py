@@ -1,6 +1,6 @@
 """Entry point for gunicorn / local run:  gunicorn wsgi:app   |   python wsgi.py"""
 import os
-from app.web import create_app
+from backend.web import create_app
 
 app = create_app()
 

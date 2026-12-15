@@ -1,8 +1,8 @@
 import json, pathlib, threading
 import pytest
-from app.config import Settings
-from app import sync as S
-from app.importer import import_export_file
+from backend.config import Settings
+from backend import sync as S
+from backend.importer import import_export_file
 
 FX = pathlib.Path(__file__).parent / "fixtures"
 body = lambda n: (200, (FX / f"{n}.json").read_text(encoding="utf-8"))

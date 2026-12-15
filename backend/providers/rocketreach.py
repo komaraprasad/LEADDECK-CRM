@@ -7,7 +7,7 @@ GET /person/checkStatus?ids=<id>. A 404 means the person was not found (no credi
 from __future__ import annotations
 import time
 from urllib.parse import urlencode
-from app.providers.base import ContactValue, Provider, ProviderError, ProviderResult
+from backend.providers.base import ContactValue, Provider, ProviderError, ProviderResult
 
 BASE = "https://api.rocketreach.co/api/v2"
 _SMTP = {"valid": "valid", "invalid": "invalid", "inconclusive": "unknown", "unknown": "unknown"}

@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from app.merge import upsert_records, NormalizedRecord
+from backend.merge import upsert_records, NormalizedRecord
 
 
 def P(tool, key, collected=None, **f):
@@ -98,9 +98,9 @@ def test_jobs_and_job_person_company_links(db):
 
 def test_future_collected_time_is_clamped_to_sync_time():
     from datetime import datetime, timedelta, timezone
-    from app.db import Database
-    from app.merge import upsert_records
-    from app.records import NormalizedRecord
+    from backend.db import Database
+    from backend.merge import upsert_records
+    from backend.records import NormalizedRecord
     import inspect
     db = Database("sqlite:///:memory:"); db.init_schema()
     future = datetime.now(timezone.utc) + timedelta(hours=5)

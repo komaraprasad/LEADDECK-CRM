@@ -1,8 +1,8 @@
-"""HTTP routes for the CRM. Registered by app.web.create_app."""
+"""HTTP routes for the CRM. Registered by backend.web.create_app."""
 from __future__ import annotations
 import hmac
 from flask import abort, jsonify, request
-from app import crm, leads as L
+from backend import crm, leads as L
 
 
 def register(app, db, settings, login_required, current_user):

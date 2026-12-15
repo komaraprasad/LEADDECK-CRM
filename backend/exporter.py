@@ -11,7 +11,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
-from app.config import TOOL_LABELS
+from backend.config import TOOL_LABELS
 
 # (key, header, group, width). Order = order in every sheet.
 COLUMNS = [

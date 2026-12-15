@@ -1,4 +1,4 @@
-from app.config import get_settings, load_dotenv, DEFAULT_TOOL_URLS
+from backend.config import get_settings, load_dotenv, DEFAULT_TOOL_URLS
 
 
 def test_env_overrides_and_defaults():

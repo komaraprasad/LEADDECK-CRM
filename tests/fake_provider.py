@@ -1,6 +1,6 @@
 """Scripted provider for offline tests. script: dict person_id -> ProviderResult | Exception, or callable."""
 from __future__ import annotations
-from app.providers.base import Provider, ProviderResult
+from backend.providers.base import Provider, ProviderResult
 
 
 class FakeProvider(Provider):

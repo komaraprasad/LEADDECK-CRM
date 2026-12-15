@@ -1,8 +1,8 @@
 import io, pathlib
 import pytest
-from app.config import Settings
-from app.db import Database
-from app.web import create_app
+from backend.config import Settings
+from backend.db import Database
+from backend.web import create_app
 
 FX = pathlib.Path(__file__).parent / "fixtures"
 PW = "supersecret1"
@@ -52,7 +52,7 @@ def test_everything_but_health_login_assets_needs_login(app):
     for p in ("/", "/leads", "/campaigns", "/sync"):
         r = c.get(p); assert r.status_code == 302 and r.headers["Location"].endswith("/login"), p
     assert c.get("/login").status_code == 200 and c.get("/healthz").status_code == 200
-    assert c.get("/assets/app.js").status_code == 200 and c.get("/assets/../app/web.py").status_code == 404
+    assert c.get("/assets/app.js").status_code == 200 and c.get("/assets/../backend/web.py").status_code == 404
     r = c.get("/api/health"); assert r.status_code == 401 and "Access-Control-Allow-Origin" not in r.headers  # tool URLs and errors are not public
     c.post("/api/auth/login", json={"email": "admin@example.com", "password": PW})
     h = c.get("/api/health").get_json()
@@ -150,7 +150,7 @@ def test_users_admin_only_and_formula_export(cl, app):
     assert "u@example.com" in [x["email"] for x in lst] and all("password_hash" not in x for x in lst)
     assert cl.post("/api/users", json={"email": "U@example.com", "password": "password12"}).status_code == 400  # duplicate
     db = app.config["DB"]
-    from app.merge import upsert_records, NormalizedRecord
+    from backend.merge import upsert_records, NormalizedRecord
     upsert_records(db, [NormalizedRecord("talentpulse", "person", "t", {}, {"full_name": "Evil", "headline": "=HYPERLINK(\"http://x\",\"y\")", "linkedin_url": "https://www.linkedin.com/in/evil"})])
     body = cl.get("/api/leads/export.csv").get_data(as_text=True)
     assert "'=HYPERLINK" in body and ",=HYPERLINK" not in body

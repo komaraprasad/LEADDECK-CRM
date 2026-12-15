@@ -15,9 +15,9 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from app import auth                      # noqa: E402
-from app.config import load_dotenv, Settings  # noqa: E402
-from app.db import Database              # noqa: E402
+from backend import auth                      # noqa: E402
+from backend.config import load_dotenv, Settings  # noqa: E402
+from backend.db import Database              # noqa: E402
 import os                                 # noqa: E402
 
 

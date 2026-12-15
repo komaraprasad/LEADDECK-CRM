@@ -1,7 +1,7 @@
 """JobHarvest /results (and export columns) -> company + job, plus a person only when a profile link exists."""
 from __future__ import annotations
-from app.records import NormalizedRecord, MapResult
-from app.mappers.base import norm_row, rows_from, pick, parse_dt, profile_urls
+from backend.records import NormalizedRecord, MapResult
+from backend.mappers.base import norm_row, rows_from, pick, parse_dt, profile_urls
 
 TOOL = "jobharvest"
 

@@ -8,7 +8,7 @@ import base64
 import hashlib
 import hmac
 import secrets
-from app.db import Database, now_iso
+from backend.db import Database, now_iso
 
 _VER = b"v1"
 

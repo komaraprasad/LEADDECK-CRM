@@ -2,7 +2,7 @@
 import json
 from datetime import datetime, timedelta, timezone
 import pytest
-from app import crm, leads as L
+from backend import crm, leads as L
 from tests.test_phase2 import mkcamp
 from tests.test_crm import wapp, logged, user  # noqa: F401  (fixtures)
 
@@ -126,7 +126,7 @@ def test_saved_views_private_shared_and_permissions(wapp):
     names = [v["name"] for v in admin.get("/api/views").get_json()["items"]]
     assert names == ["Hot TA leads", "Team view"]
     # a second user sees only the shared one
-    db.execute("UPDATE users SET password_hash=? WHERE email='ravi@x.com'", (__import__("app.auth", fromlist=["x"]).hash_password("ravipass123"),))
+    db.execute("UPDATE users SET password_hash=? WHERE email='ravi@x.com'", (__import__("backend.auth", fromlist=["x"]).hash_password("ravipass123"),))
     from tests.test_web import Client
     ravi = Client(wapp); assert ravi.login("ravi@x.com", "ravipass123").status_code == 200
     assert [v["name"] for v in ravi.get("/api/views").get_json()["items"]] == ["Team view"]

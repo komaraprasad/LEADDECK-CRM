@@ -9,7 +9,7 @@ import sqlite3
 import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from app.schema import MIGRATIONS
+from backend.schema import MIGRATIONS
 
 
 def now_iso() -> str:

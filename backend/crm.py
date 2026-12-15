@@ -2,7 +2,7 @@
 from __future__ import annotations
 import json
 from datetime import date, datetime, timezone
-from app.db import Database, now_iso
+from backend.db import Database, now_iso
 
 STAGES = ["new", "enriched", "ready", "contacted", "replied", "interested", "meeting", "won", "lost", "not_a_fit"]
 LABELS = {"new": "New", "enriched": "Enriched", "ready": "Ready to contact", "contacted": "Contacted", "replied": "Replied",
@@ -322,6 +322,6 @@ def ingest_event(db: Database, type_: str, email: str, detail: dict | None = Non
             db.execute("UPDATE contact_points SET verification='invalid', is_primary=0 WHERE person_id=? AND kind='email' AND value=?", (pid, detail["email"]))
             refresh_readiness(db, pid)
         elif type_ == "unsubscribe":
-            from app.enrich import set_do_not_contact
+            from backend.enrich import set_do_not_contact
             set_do_not_contact(db, pid, True, "unsubscribed")
     return {"matched": True, "person_id": pid}

@@ -1,7 +1,7 @@
 import os
 import uuid
 import pytest
-from app.db import Database
+from backend.db import Database
 
 # Opt-in Postgres run: set LEADDECK_TEST_PG_URL to a throwaway Postgres (e.g. a Neon test database).
 # Every in-memory SQLite database a test creates is then made on Postgres instead, each in its own

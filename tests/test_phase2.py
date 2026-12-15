@@ -1,14 +1,14 @@
 import json
 import pytest
-from app import enrich as E
-from app.config import Settings
-from app.db import Database
-from app.merge import upsert_records
-from app.providers.base import ContactValue, ProviderError, ProviderResult
+from backend import enrich as E
+from backend.config import Settings
+from backend.db import Database
+from backend.merge import upsert_records
+from backend.providers.base import ContactValue, ProviderError, ProviderResult
 from tests.fake_provider import FakeProvider
-from app.providers.rocketreach import RocketReach, parse_profile
-from app.records import NormalizedRecord
-from app.web import create_app
+from backend.providers.rocketreach import RocketReach, parse_profile
+from backend.records import NormalizedRecord
+from backend.web import create_app
 from tests.test_web import Client, PW, routes
 
 
@@ -301,7 +301,7 @@ def test_web_dnc_erase_and_export_columns(wapp):
 
 # ---- diagnostics + re-check
 def test_shape_has_no_values_and_scalar_phone_fallback():
-    from app.providers.rocketreach import shape_of
+    from backend.providers.rocketreach import shape_of
     prof = {"id": 5, "status": "complete", "emails": [{"email": "secret@x.com", "smtp_valid": "valid"}], "current_work_phone": "+91 123"}
     r = parse_profile(prof)
     assert "secret@x.com" not in r.shape and "+91 123" not in r.shape and "smtp_valid" in r.shape
@@ -345,7 +345,7 @@ def test_employer_phone_saved_as_company_phone_not_direct(db):
     assert db.one("SELECT phone FROM people WHERE id=?", (a,))["phone"] is None  # never passed off as a direct line
     cp = db.one("SELECT kind, is_primary FROM contact_points WHERE value='+91 90000 00004'")
     assert cp == {"kind": "company_phone", "is_primary": 1}
-    from app.leads import export_rows
+    from backend.leads import export_rows
     assert export_rows(db, ids=[a])[0]["company_phone"] == "+91 90000 00004"
     # company-phone-only profile still counts as matched
     assert parse_profile({"current_employer_phone": {"number": "1"}}).status == "matched"
@@ -415,7 +415,7 @@ def test_rocketreach_profile_carries_name_and_employer():
 
 
 def test_leads_report_whether_enrichment_already_looked_them_up(db):
-    from app.leads import list_leads, get_lead
+    from backend.leads import list_leads, get_lead
     a = mkperson(db, "Never Looked", "u1", "Acme")
     b = mkperson(db, "Looked Nothing", "u2", "Acme")
     E.run_enrichment(db, FakeProvider({b: ProviderResult("not_found")}), mkcamp(db, [b]), 5, 5)
@@ -456,8 +456,8 @@ def test_phone_grade_and_line_type_are_kept(db):
 
 
 def test_company_industry_and_size_are_shown_and_exported(db):
-    from app.leads import list_leads, get_lead, export_rows
-    from app.exporter import EXPORT_COLUMNS
+    from backend.leads import list_leads, get_lead, export_rows
+    from backend.exporter import EXPORT_COLUMNS
     a = mkperson(db, "A", "u1", "Acme")
     db.execute("UPDATE companies SET industry='Staffing & Recruiting', size='51-200'")
     for row in (list_leads(db, {})["items"][0], get_lead(db, a), export_rows(db, ids=[a])[0]):
@@ -468,7 +468,7 @@ def test_company_industry_and_size_are_shown_and_exported(db):
 
 # ---- contacts a tool gives only as a LinkedIn link (JobHarvest)
 def test_url_only_contact_is_searchable_and_gets_a_display_name(db):
-    from app.leads import list_leads, get_lead, name_from_linkedin
+    from backend.leads import list_leads, get_lead, name_from_linkedin
     a = mkperson(db, None, "https://www.linkedin.com/in/riya-sampleton-12ab34cd5", "Example Retail")
     b = mkperson(db, None, "https://www.linkedin.com/in/samplename", "Example Retail")
     assert name_from_linkedin("https://www.linkedin.com/in/riya-sampleton-12ab34cd5/") == "Riya Sampleton"
@@ -492,7 +492,7 @@ def test_enrichment_fills_blank_name_and_title_only(db):
     assert db.one("SELECT full_name, title FROM people WHERE id=?", (a,)) == {"full_name": "Sample N Ame", "title": "Engineering Manager"}
     assert db.one("SELECT full_name, title FROM people WHERE id=?", (b,)) == {"full_name": "Kept Name", "title": "Kept Title"}
     assert db.one("SELECT name_key FROM people WHERE id=?", (a,))["name_key"]  # name now usable for matching
-    from app.providers.rocketreach import parse_profile
+    from backend.providers.rocketreach import parse_profile
     assert parse_profile({"name": "A B", "current_title": "CTO", "emails": [{"email": "a@x.com"}]}).matched_title == "CTO"
 
 
@@ -522,7 +522,7 @@ def test_rocketreach_keeps_every_email_and_phone_with_personal_work_labels():
 
 
 def test_enriched_lead_exports_all_contacts_and_work_email_is_primary(db):
-    from app import leads as L
+    from backend import leads as L
     a = mkperson(db, "Jo Doe", "https://www.linkedin.com/in/jo-doe", "Acme Labs")
     E.run_enrichment(db, FakeProvider({a: parse_profile(REAL_SHAPE_PROFILE)}), mkcamp(db, [a]), 5, 5)
     row = L.export_rows(db, ids=[a])[0]
@@ -535,7 +535,7 @@ def test_enriched_lead_exports_all_contacts_and_work_email_is_primary(db):
 
 
 def test_jobharvest_contact_shows_job_location(db):
-    from app import leads as L
+    from backend import leads as L
     a = mkperson(db, None, "https://www.linkedin.com/in/riley", "Example Fintech")
     b = mkperson(db, "Own", "u9", "Acme"); db.update("people", b, {"location": "Chennai"})
     for pid in (a, b):
@@ -552,7 +552,7 @@ def test_jobharvest_contact_shows_job_location(db):
 
 
 def test_enrichment_fills_blank_location_only(db):
-    from app.providers.rocketreach import parse_profile
+    from backend.providers.rocketreach import parse_profile
     assert parse_profile({"name": "A", "location": "Bengaluru, Karnataka, India"}).matched_location == "Bengaluru, Karnataka, India"
     assert parse_profile({"name": "A", "city": "Pune", "country": "India"}).matched_location == "Pune, India"
     assert parse_profile({"name": "A"}).matched_location is None
@@ -565,7 +565,7 @@ def test_enrichment_fills_blank_location_only(db):
 
 
 def test_commentminer_company_name_from_headline_or_url():
-    from app.mappers.commentminer import company_name, map_payload
+    from backend.mappers.commentminer import company_name, map_payload
     assert company_name("Recruiter at Example Staffing INC | C2C", None, "https://examplestaffing.com") == "Example Staffing INC"
     # headline names another company than the website: the website wins
     assert company_name("Recruiter at Other Corp", None, "https://samplesoft.com") == "Samplesoft"
@@ -578,7 +578,7 @@ def test_commentminer_company_name_from_headline_or_url():
 
 
 def test_commentminer_lead_shows_post_and_comment(db):
-    from app import leads as L
+    from backend import leads as L
     a = mkperson(db, "Pat Q", "https://www.linkedin.com/in/pat-q", None)
     for i, (title, text, ts) in enumerate([("Urn:Li:Activity:123", "older comment", "2026-11-25T10:00:00+00:00"),
                                            ("Hi bench sales recruiters", "Interested, please share", "2026-11-26T10:00:00+00:00")]):
@@ -590,9 +590,9 @@ def test_commentminer_lead_shows_post_and_comment(db):
 
 
 def test_commentminer_groups_comments_emails_and_type(db):
-    from app.mappers.commentminer import map_payload, split_emails, lead_type_from_headline
-    from app import leads as L
-    from app.merge import upsert_records
+    from backend.mappers.commentminer import map_payload, split_emails, lead_type_from_headline
+    from backend import leads as L
+    from backend.merge import upsert_records
     base = {"author_name": "Dee P", "author_profile_url": "https://www.linkedin.com/in/dee-p", "author_headline": "SR US IT Recruiter at Sampleshaper inc",
             "email": "dee.p.recruits@gmail.com", "company_website": "https://sampleshaper.com"}
     rows = [{**base, "comment_text": "dee.p.recruits@gmail.com", "post_title": "Post A", "post_url": "https://l/a", "commented_at": "2026-11-24T10:00:00Z"},
@@ -618,7 +618,7 @@ def test_commentminer_groups_comments_emails_and_type(db):
 
 
 def test_sales_navigator_link_is_kept_and_not_sent_to_rocketreach():
-    from app.normalize import normalize_person_url
+    from backend.normalize import normalize_person_url
     assert normalize_person_url("https://linkedin.com/sales/lead/ACwAAExampleID1,NAME_SEARCH,xYz") == "https://www.linkedin.com/sales/lead/ACwAAExampleID1"
     assert normalize_person_url("https://www.linkedin.com/in/Some-One/") == "https://www.linkedin.com/in/some-one"
     seen = []
@@ -628,9 +628,9 @@ def test_sales_navigator_link_is_kept_and_not_sent_to_rocketreach():
 
 
 def test_talentpulse_candidate_details(db):
-    from app import leads as L
-    from app.mappers.talentpulse import map_payload
-    from app.merge import upsert_records
+    from backend import leads as L
+    from backend.mappers.talentpulse import map_payload
+    from backend.merge import upsert_records
     row = {"id": 7, "full_name": "Ana B", "linkedin_url": "https://linkedin.com/sales/lead/ACwAAExampleID2", "current_title": "Python Developer",
            "headline": "Entry-level Python dev, Django and SQL", "company_name": "Sample Academy", "email": "ana.b@gmail.com",
            "email_status": "From profile", "skills": ["Python", "Django"], "years_experience": 1.0, "otw_status": "Yes",
@@ -641,13 +641,13 @@ def test_talentpulse_candidate_details(db):
     assert r["linkedin_url"] == "https://www.linkedin.com/sales/lead/ACwAAExampleID2"
     assert (r["search_role"], r["experience"], r["skills"], r["open_to_work"], r["qualification"], r["email_status"]) == \
            ("Python Developer", "1 yr", "Python, Django", "Yes", "Qualified", "From profile")
-    from app.exporter import _value, TOOL_COLUMNS
+    from backend.exporter import _value, TOOL_COLUMNS
     assert _value(r, "headline") == "Entry-level Python dev, Django and SQL" and _value(r, "role") == "Python Developer"
     assert "company_industry" not in TOOL_COLUMNS["talentpulse"] and "skills" in TOOL_COLUMNS["talentpulse"]
 
 
 def test_tool_email_kept_when_provider_finds_others_and_status_matches_it(db):
-    from app import leads as L
+    from backend import leads as L
     a = mkperson(db, "Ana B", "https://www.linkedin.com/in/ana-b", "Acme"); db.update("people", a, {"email": "ana.b@gmail.com"})
     res = ProviderResult("matched", [ContactValue("ana@acme.example", "valid", "A", "work"), ContactValue("ana.b2@gmail.com", "valid", "A", "personal")], credits_used=1)
     E.run_enrichment(db, FakeProvider({a: res}), mkcamp(db, [a]), 5, 5)
@@ -660,7 +660,7 @@ def test_tool_email_kept_when_provider_finds_others_and_status_matches_it(db):
 
 
 def test_commentminer_email_field_with_several_addresses():
-    from app.mappers.commentminer import split_emails, map_payload
+    from backend.mappers.commentminer import split_emails, map_payload
     main, others, mine = split_emails("babu@samplevend.com, babu.t@gmail.com", ["babu@samplevend.com, babu.t@gmail.com"], "https://samplevend.com")
     assert (main, others, mine) == ("babu@samplevend.com", [], ["babu@samplevend.com", "babu.t@gmail.com"])
     # personal first in the field, work address on their own site later: work is the main one
@@ -673,10 +673,10 @@ def test_commentminer_email_field_with_several_addresses():
 def test_hiringbadge_sheet_has_hiring_for_status_website_and_dates(db):
     import io
     from openpyxl import load_workbook
-    from app import leads as L
-    from app.mappers.hiringbadge import map_payload
-    from app.merge import upsert_records
-    from app.exporter import build_xlsx
+    from backend import leads as L
+    from backend.mappers.hiringbadge import map_payload
+    from backend.merge import upsert_records
+    from backend.exporter import build_xlsx
     row = {"id": 1, "name": "Rae H", "profile_url": "https://www.linkedin.com/in/rae-h", "title": "Senior Recruiter", "headline": "Hiring",
            "company": "Sample Bank", "company_industry": "Banking", "company_size": "10,001+ employees", "company_website": "samplebank.example",
            "hiring_for": "Lead Software Engineer · Sample Bank · Hyderabad (Hybrid)", "status": "Badge confirmed",
@@ -695,9 +695,9 @@ def test_hiringbadge_sheet_has_hiring_for_status_website_and_dates(db):
 
 
 def test_hiringbadge_page_clutter_is_not_a_hiring_role(db):
-    from app import leads as L
-    from app.mappers.hiringbadge import map_payload
-    from app.merge import upsert_records
+    from backend import leads as L
+    from backend.mappers.hiringbadge import map_payload
+    from backend.merge import upsert_records
     row = {"id": 2, "name": "Kay M", "profile_url": "https://www.linkedin.com/in/kay-m", "company": "Sample Co",
            "hiring_for": "More · Save in Sales Navigator | Sample Co · Sample University · Hyderabad", "status": "Badge confirmed"}
     upsert_records(db, map_payload({"leads": [row]}).records)
@@ -708,10 +708,10 @@ def test_hiringbadge_page_clutter_is_not_a_hiring_role(db):
 def test_jobharvest_export_has_contacts_sheet_and_jobs_sheet(db):
     import io
     from openpyxl import load_workbook
-    from app import leads as L
-    from app.mappers.jobharvest import map_payload
-    from app.merge import upsert_records
-    from app.exporter import build_xlsx
+    from backend import leads as L
+    from backend.mappers.jobharvest import map_payload
+    from backend.merge import upsert_records
+    from backend.exporter import build_xlsx
     rows = [{"job_id": "1", "job_title": "ML Engineer", "job_url": "https://www.linkedin.com/jobs/view/1/", "location": "Hyderabad",
              "company_name": "Sample AI", "company_url": "https://www.linkedin.com/company/sample-ai/", "company_industry": "Software",
              "company_size": "51-200", "contact_profile_links": "https://www.linkedin.com/in/samplename0591"},
@@ -734,10 +734,10 @@ def test_jobharvest_export_has_contacts_sheet_and_jobs_sheet(db):
 def test_talentpulse_utc_times_placeholders_and_sheet(db):
     import io
     from openpyxl import load_workbook
-    from app import leads as L
-    from app.mappers.talentpulse import map_payload
-    from app.merge import upsert_records
-    from app.exporter import build_xlsx
+    from backend import leads as L
+    from backend.mappers.talentpulse import map_payload
+    from backend.merge import upsert_records
+    from backend.exporter import build_xlsx
     row = {"id": 9, "full_name": "Ravi K", "linkedin_url": "https://linkedin.com/sales/lead/ACwAAExampleID9", "current_title": "Not available",
            "company_name": "Not available", "location": "Hyderabad", "first_found_at": "2026-11-27 08:50:00", "otw_status": "Yes"}
     rec = map_payload({"leads": [row]}).records[0]
@@ -770,7 +770,7 @@ def test_rocketreach_404_is_not_found_and_the_run_goes_on(db):
 
 
 def test_job_location_kept_after_enrichment_fills_own_location(db):
-    from app import leads as L
+    from backend import leads as L
     a = mkperson(db, None, "https://www.linkedin.com/in/kay-l", "Sample Co"); db.update("people", a, {"location": "Hyderabad, TG, IN"})
     db.insert("lead_sources", {"tool": "jobharvest", "kind": "person", "source_key": "jh:kl", "person_id": a, "collected_at": "2026-11-27T08:25:00+00:00",
                                "raw_payload": '{"location": "Hyderabad, Telangana, India", "job_title": "ML Engineer", "job_url": "https://www.linkedin.com/jobs/view/9/"}'})
@@ -784,7 +784,7 @@ def test_unlimited_plan_counts_no_credits_and_is_on_by_default():
     res = p.lookup({"linkedin_url": "https://www.linkedin.com/in/a"})
     assert res.status == "matched" and res.credits_used == 0 and p.estimate(50) == 0
     assert RocketReach("k").credits_per_lookup == 1 and RocketReach("k", unlimited=True).credits_per_lookup == 0
-    from app.config import get_settings
+    from backend.config import get_settings
     assert get_settings({}).rocketreach_unlimited is True
     assert get_settings({"ROCKETREACH_UNLIMITED": "false"}).rocketreach_unlimited is False
 
@@ -809,7 +809,7 @@ def test_stats_for_new_campaign_with_leads_but_no_run(wapp):
 
 
 def test_delete_campaign_admin_only_keeps_leads_and_history(wapp):
-    from app.auth import create_user
+    from backend.auth import create_user
     app, _ = wapp
     db = app.config["DB"]
     a, b = mkperson(db, "A", "u1"), mkperson(db, "B", "u2")
@@ -846,8 +846,8 @@ def test_exports_say_who_needs_review_and_why(db):
     """Needs Review is filled for exactly the leads the campaign counts, names the other employer, and follows the latest lookup."""
     import io
     from openpyxl import load_workbook
-    from app.exporter import TOOL_COLUMNS, build_csv, build_xlsx
-    from app.leads import export_rows
+    from backend.exporter import TOOL_COLUMNS, build_csv, build_xlsx
+    from backend.leads import export_rows
     same, moved, wrong, new = (mkperson(db, n, u, "Acme") for n, u in (("Same Job", "u1"), ("Job Changer", "u2"), ("Wrong Person", "u3"), ("Not Looked", "u4")))
     db.insert("lead_sources", {"person_id": moved, "tool": "jobharvest", "kind": "person", "source_key": "k9"})
     camp = mkcamp(db, [same, moved, wrong, new])

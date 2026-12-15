@@ -1,5 +1,5 @@
 import pytest
-from app.normalize import normalize_person_url, normalize_company_url, normalize_domain, normalize_name
+from backend.normalize import normalize_person_url, normalize_company_url, normalize_domain, normalize_name
 
 PERSON = "https://www.linkedin.com/in/jane-doe"
 

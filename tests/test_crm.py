@@ -1,10 +1,10 @@
 import pytest
-from app import crm, enrich as E, leads as L
-from app.config import Settings
-from app.db import Database
-from app.providers.base import ProviderResult
+from backend import crm, enrich as E, leads as L
+from backend.config import Settings
+from backend.db import Database
+from backend.providers.base import ProviderResult
 from tests.fake_provider import FakeProvider
-from app.web import create_app
+from backend.web import create_app
 from tests.test_phase2 import mkperson, mkcamp, ok
 from tests.test_web import Client, PW, routes
 

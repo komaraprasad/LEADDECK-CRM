@@ -179,7 +179,7 @@
 
   <script>
     fetch('/api/auth/me').then(r=>r.json()).then(d=>{window.__csrf=d.csrf}).catch(()=>{});
-    // Single source of truth for the tools (URLs must match DEFAULT_TOOL_URLS in app/config.py).
+    // Single source of truth for the tools (URLs must match DEFAULT_TOOL_URLS in backend/config.py).
     const TOOLS = [
       {
         key: 'jobharvest', name: 'JobHarvest', tag: 'Jobs', url: 'https://jobharvest-xnac.onrender.com',

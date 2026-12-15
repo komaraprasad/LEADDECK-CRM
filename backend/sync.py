@@ -3,11 +3,11 @@ from __future__ import annotations
 import json
 import threading
 from datetime import datetime, timezone, timedelta
-from app.config import Settings, TOOLS
-from app.db import Database, now_iso
-from app.mappers import MAPPERS
-from app.mappers.base import rows_from
-from app.merge import upsert_records
+from backend.config import Settings, TOOLS
+from backend.db import Database, now_iso
+from backend.mappers import MAPPERS
+from backend.mappers.base import rows_from
+from backend.merge import upsert_records
 
 # Endpoints verified against each tool's source code. JobHarvest's /results is an HTML page;
 # its JSON lives under /api/ext. Hiring Badge Finder pages its results (max 500 per page);

@@ -10,16 +10,16 @@ import urllib.request
 from functools import wraps
 from pathlib import Path
 from flask import Flask, Response, abort, jsonify, redirect, request, send_from_directory, session
-from app import auth, enrich as E, leads as L
-from app.config import Settings, TOOLS, TOOL_LABELS, get_settings
-from app.db import Database, now_iso
-from app.exporter import build_csv, build_xlsx
-from app.importer import import_export_file
-from app.providers.base import ProviderError
-from app.providers.rocketreach import RocketReach
-from app.sync import SyncBusy, mark_stale_runs, run_all, run_sync, default_http_get
+from backend import auth, enrich as E, leads as L
+from backend.config import Settings, TOOLS, TOOL_LABELS, get_settings
+from backend.db import Database, now_iso
+from backend.exporter import build_csv, build_xlsx
+from backend.importer import import_export_file
+from backend.providers.base import ProviderError
+from backend.providers.rocketreach import RocketReach
+from backend.sync import SyncBusy, mark_stale_runs, run_all, run_sync, default_http_get
 
-STATIC = Path(__file__).parent / "static"
+STATIC = Path(__file__).resolve().parent.parent / "frontend"
 PAGES = {"/": "index.html", "/leads": "leads.html", "/campaigns": "campaigns.html", "/sync": "sync.html", "/pipeline": "pipeline.html", "/tasks": "tasks.html", "/analytics": "analytics.html"}
 ASSETS = {"app.js", "app.css"}
 HEALTH_TIMEOUT = 15
@@ -66,7 +66,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
     provider = provider or RocketReach(settings.rocketreach_api_key, lookup_type=settings.rocketreach_lookup_type,
                                        unlimited=settings.rocketreach_unlimited)
 
-    from app import crm as _crm
+    from backend import crm as _crm
     _crm.backfill(db)
     enrich_lock = threading.Lock()
     auth.seed_admin(db, settings.admin_email, settings.admin_password)
@@ -212,7 +212,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
             return jsonify(error=str(e)), 400
         return jsonify(id=uid), 201
 
-    from app import rocketreach_routes
+    from backend import rocketreach_routes
     rr = rocketreach_routes.register(app, db, settings, provider, login_required, admin_required, current_user)
 
     # ------------------------------------------------------------- leads
@@ -537,15 +537,15 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
             return jsonify(error="not found"), 404
         return jsonify(erased=True)
 
-    from app import crm_routes
+    from backend import crm_routes
     crm_routes.register(app, db, settings, login_required, current_user)
-    from app import views as _views
+    from backend import views as _views
     _views.register(app, db, login_required, current_user)
 
     @app.get("/api/analytics")
     @login_required
     def analytics_overview():
-        from app import analytics
+        from backend import analytics
         return jsonify(analytics.overview(db, request.args.get("days"), local_today=request.args.get("today")))
 
     @app.errorhandler(413)

@@ -18,10 +18,10 @@ import secrets
 import zipfile
 from datetime import datetime, timezone
 from flask import jsonify, request, send_file
-from app import enrich as E, settings_store as SS
-from app.db import now_iso
-from app.providers.base import Provider
-from app.providers.rocketreach import RocketReach, parse_web_profile
+from backend import enrich as E, settings_store as SS
+from backend.db import now_iso
+from backend.providers.base import Provider
+from backend.providers.rocketreach import RocketReach, parse_web_profile
 
 EXTENSION_DIR = pathlib.Path(__file__).resolve().parent.parent / "extension"
 EXTENSION_VERSION = json.loads((EXTENSION_DIR / "manifest.json").read_text(encoding="utf-8"))["version"]
@@ -336,7 +336,7 @@ def register(app, db, settings, provider, login_required, admin_required, curren
 
 def _result(item: dict):
     """One extension result: RocketReach's raw profile, parsed by the same code as the paid API."""
-    from app.providers.base import ProviderResult
+    from backend.providers.base import ProviderResult
     state = item.get("state")
     if state == "ok" and isinstance(item.get("profile"), dict):
         return parse_web_profile(item["profile"])

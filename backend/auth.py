@@ -6,7 +6,7 @@ import os
 import re
 import time
 from collections import defaultdict, deque
-from app.db import Database, now_iso
+from backend.db import Database, now_iso
 
 _N, _R, _P = 2 ** 14, 8, 1
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")

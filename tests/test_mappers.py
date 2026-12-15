@@ -1,5 +1,5 @@
 import json, pathlib
-from app.mappers import MAPPERS
+from backend.mappers import MAPPERS
 
 FX = pathlib.Path(__file__).parent / "fixtures"
 load = lambda n: json.loads((FX / f"{n}.json").read_text(encoding="utf-8"))
@@ -60,7 +60,7 @@ def test_bad_row_types_skipped():
 
 
 def test_naive_tool_times_are_india_time_and_converted_to_utc(monkeypatch):
-    from app.mappers.base import parse_dt
+    from backend.mappers.base import parse_dt
     monkeypatch.delenv("TOOL_UTC_OFFSET", raising=False)
     assert parse_dt("2026-11-18 10:26:03").isoformat() == "2026-11-18T04:56:03+00:00"
     assert parse_dt("2026-11-18T10:26:03Z").isoformat() == "2026-11-18T10:26:03+00:00"   # explicit zone is kept

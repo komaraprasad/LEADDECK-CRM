@@ -3,9 +3,9 @@ from __future__ import annotations
 import csv
 import io
 from openpyxl import load_workbook
-from app.mappers import MAPPERS
-from app.mappers.base import norm_key
-from app.records import MapResult
+from backend.mappers import MAPPERS
+from backend.mappers.base import norm_key
+from backend.records import MapResult
 
 MAX_BYTES = 10 * 1024 * 1024
 # At least one of these (normalized) headers must exist, else the file is not this tool's export.
@@ -49,8 +49,8 @@ def parse_export_file(tool: str, filename: str, content: bytes) -> MapResult:
 def import_export_file(db, tool: str, filename: str, content: bytes, dry_run: bool = True) -> dict:
     """Parse an uploaded export and merge it. Recorded in sync_runs with source='import'."""
     import json
-    from app.db import now_iso
-    from app.merge import upsert_records
+    from backend.db import now_iso
+    from backend.merge import upsert_records
     mapped = parse_export_file(tool, filename, content)  # raises ValueError with a clear message
     run_id = db.insert("sync_runs", {"tool": tool, "source": "import", "started": now_iso(), "status": "running", "dry_run": int(dry_run)})
     try:

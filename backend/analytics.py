@@ -9,10 +9,10 @@ from __future__ import annotations
 import json
 import re
 from datetime import date, datetime, timedelta, timezone
-from app import crm
-from app.config import TOOL_LABELS
-from app.db import Database
-from app.leads import SCORE_SQL, _FROM, _VALID_EMAIL, HAS_EMAIL_SQL
+from backend import crm
+from backend.config import TOOL_LABELS
+from backend.db import Database
+from backend.leads import SCORE_SQL, _FROM, _VALID_EMAIL, HAS_EMAIL_SQL
 
 RANGES = (7, 30, 90)
 DEFAULT_DAYS = 30

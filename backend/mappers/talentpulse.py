@@ -1,8 +1,8 @@
 """TalentPulse GET /api/leads -> candidate people."""
 from __future__ import annotations
 from datetime import timezone
-from app.records import NormalizedRecord, MapResult
-from app.mappers.base import norm_row, rows_from, pick, parse_dt
+from backend.records import NormalizedRecord, MapResult
+from backend.mappers.base import norm_row, rows_from, pick, parse_dt
 
 TOOL = "talentpulse"
 

@@ -1,7 +1,7 @@
 import pytest
-from app import leads as L
-from app.auth import hash_password, verify_password, seed_admin, authenticate, create_user, RateLimiter
-from app.merge import upsert_records, NormalizedRecord
+from backend import leads as L
+from backend.auth import hash_password, verify_password, seed_admin, authenticate, create_user, RateLimiter
+from backend.merge import upsert_records, NormalizedRecord
 
 
 def seed(db):
@@ -97,7 +97,7 @@ def test_rate_limiter():
 
 
 def test_reset_admin_changes_existing_admin_login(db):
-    from app.auth import reset_admin
+    from backend.auth import reset_admin
     seed_admin(db, "old@example.com", "oldsecret1")
     create_user(db, "member@example.com", "membersecret1")
     assert reset_admin(db, "New@Example.com", "newsecret12") is True
@@ -168,7 +168,7 @@ def _email_cases(db):
 
 
 def test_has_email_is_one_definition_everywhere(db):
-    from app import analytics as A
+    from backend import analytics as A
     pid = _email_cases(db)
     want = {"Tool Email", "Valid Found", "Unverified Found", "Personal Unverified"}
     got = {r["display_name"] for r in L.list_leads(db, {"has_email": "true"}, page_size=200)["items"]}

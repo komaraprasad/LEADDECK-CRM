@@ -1,6 +1,6 @@
 import importlib.util, pathlib
-from app import auth
-from app.db import Database
+from backend import auth
+from backend.db import Database
 
 spec = importlib.util.spec_from_file_location("manage_user", pathlib.Path(__file__).resolve().parent.parent / "scripts" / "manage_user.py")
 mu = importlib.util.module_from_spec(spec); spec.loader.exec_module(mu)

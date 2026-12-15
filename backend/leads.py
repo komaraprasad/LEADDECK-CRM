@@ -2,7 +2,7 @@
 from __future__ import annotations
 import json
 import re
-from app.db import Database, now_iso
+from backend.db import Database, now_iso
 
 LEAD_TYPES = ("candidate", "employer_contact", "unknown")
 TOOLS = ("commentminer", "talentpulse", "hiringbadge", "jobharvest")
@@ -481,7 +481,7 @@ def add_to_campaign(db: Database, cid: int, person_ids: list[int] | None = None,
             added += db.execute("INSERT INTO campaign_leads (campaign_id, person_id, added_at) VALUES (?, ?, ?) ON CONFLICT (campaign_id, person_id) DO NOTHING",
                                 (cid, pid, now_iso())) or 0
             if existing is None or pid in existing:
-                from app import crm  # every campaign lead gets a CRM row
+                from backend import crm  # every campaign lead gets a CRM row
                 crm.ensure_lead(db, pid)
                 crm.refresh_readiness(db, pid)
     return {"added": added, "requested": len(ids)}

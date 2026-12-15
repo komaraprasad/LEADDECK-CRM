@@ -1,12 +1,12 @@
 import io, json, zipfile
-from app import auth
-from app.config import Settings
-from app.db import Database
-from app.providers.rocketreach import RocketReach, parse_profile, parse_web_profile
-from app.web import create_app
+from backend import auth
+from backend.config import Settings
+from backend.db import Database
+from backend.providers.rocketreach import RocketReach, parse_profile, parse_web_profile
+from backend.web import create_app
 from tests.test_phase2 import mkcamp, mkperson
 from tests.test_web import Client, PW, routes
-from app.rocketreach_routes import EXTENSION_VERSION as EXT_V
+from backend.rocketreach_routes import EXTENSION_VERSION as EXT_V
 
 # a RocketReach profile as the website returns it (same format as the paid API, plus office_phones)
 PROFILE = {"id": 1, "status": "complete", "name": "Asha Rao", "current_employer": "Globex", "current_title": "Talent Lead",
@@ -128,7 +128,7 @@ def test_extension_api_allows_only_extension_origins():
 
 
 def test_the_app_defaults_everyone_to_the_free_extension():
-    from app.config import get_settings
+    from backend.config import get_settings
     assert get_settings({}).rocketreach_default_method == "extension"
     assert get_settings({"ROCKETREACH_DEFAULT_METHOD": "api"}).rocketreach_default_method == "api"
 
@@ -152,7 +152,7 @@ def test_a_run_the_browser_stopped_is_resumed_without_repeating_people():
 
 
 def test_jobs_carry_the_lookup_recipe_and_old_extensions_are_asked_to_update():
-    from app.rocketreach_routes import ENGINE, EXTENSION_VERSION
+    from backend.rocketreach_routes import ENGINE, EXTENSION_VERSION
     app, db, ana, *_ = setup()
     put(ana, "/api/me/rocketreach", {"method": "extension"})
     tok = ana.post("/api/ext/pair").get_json()["token"]
@@ -173,7 +173,7 @@ def test_extension_run_note_says_where_the_time_went():
     """The real background.js against a fake RocketReach: p2 gets one 429 (5 s wait), p3's profile needs 8 polls."""
     import json, pathlib, shutil, subprocess
     import pytest
-    from app.rocketreach_routes import ENGINE
+    from backend.rocketreach_routes import ENGINE
     node = shutil.which("node")
     if not node:
         pytest.skip("node is not installed")

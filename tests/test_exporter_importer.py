@@ -1,7 +1,7 @@
 import csv, io, pytest
 from openpyxl import Workbook, load_workbook
-from app.exporter import build_csv, build_xlsx, safe_cell
-from app.importer import parse_export_file
+from backend.exporter import build_csv, build_xlsx, safe_cell
+from backend.importer import parse_export_file
 
 
 def test_formula_neutralized_csv_and_xlsx():
@@ -72,7 +72,7 @@ def test_xlsx_one_tool_has_no_duplicate_all_leads_sheet():
 
 
 def test_commentminer_sheet_shows_enrichment_title_and_location():
-    from app.exporter import TOOL_COLUMNS
+    from backend.exporter import TOOL_COLUMNS
     cols = TOOL_COLUMNS["commentminer"]
     assert cols.index("title_only") > cols.index("company_phone") and "location" in cols
     wb = load_workbook(io.BytesIO(build_xlsx([{"full_name": "A", "tools": "commentminer", "headline": "Recruiter at X",
