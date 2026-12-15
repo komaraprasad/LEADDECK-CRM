@@ -306,7 +306,7 @@ def helper_finish(db: Database, run_id: int, status: str, note: str | None = Non
     status = status if status in ("ok", "failed") else "failed"
     mism = db.one("SELECT COUNT(*) AS n FROM enrichment_items WHERE run_id=? AND status='mismatch'", (run_id,))["n"]
     db.update("enrichment_runs", run_id, {"status": status, "finished": now_iso(), "progress_at": now_iso(),
-                                          "note": (note or "")[:300] or (f"{mism} lookup(s) returned a different person and were not saved" if mism else None)})
+                                          "note": (note or "")[:500] or (f"{mism} lookup(s) returned a different person and were not saved" if mism else None)})
     return db.one("SELECT * FROM enrichment_runs WHERE id=?", (run_id,))
 
 

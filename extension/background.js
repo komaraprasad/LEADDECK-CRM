@@ -104,9 +104,23 @@ async function inTab(tabId, func, arg) {
   return r && r.result;
 }
 
+// Where a run's time went, for its note. Measuring only: nothing here changes how lookups are made.
+function timingNote(T) {
+  const s = ms => Math.round(ms / 1000) + 's', w = T.slowest;
+  return `lookups ${s(T.lookup)}, retry pause ${s(T.pause)}, saving ${s(T.save)}; RocketReach slow-downs (429): ${T.limited}` +
+    (w ? `; slowest person ${s(w.ms)} (429 waits ${s(w.wait429)}, speed limit ${s(w.waitSlot)}, waiting for profile ${s(w.waitProfile)})` : '');
+}
+
 async function runJob(job, E) {
   const t0 = Date.now(), people = job.people || [];
   let status = 'ok', note = '', tab = null;
+  const T = {lookup: 0, pause: 0, save: 0, limited: 0, slowest: null};
+  const timed = async (k, f) => { const s = Date.now(); try { return await f(); } finally { T[k] += Date.now() - s; } };
+  const look = async arg => {
+    const res = await timed('lookup', () => inTab(tab.id, lookupBatch, arg));
+    for (const x of res) if (x.t) { T.limited += x.t.limited; if (!T.slowest || x.t.ms > T.slowest.ms) T.slowest = x.t; }
+    return res;
+  };
   try {
     if (!E) throw new Error('LeadDeck sent no lookup recipe');
     tab = await rocketReachTab(E);
@@ -120,11 +134,11 @@ async function runJob(job, E) {
       for (let i = 0; i < jobs.length && status === 'ok'; i += E.batch) {
         const chunk = jobs.slice(i, i + E.batch);
         const ready = chunk.filter(j => j.link || (j.name && j.employer));
-        let res = ready.length ? await inTab(tab.id, lookupBatch, {people: ready, E}) : [];
+        let res = ready.length ? await look({people: ready, E}) : [];
         const slow = res.filter(x => x.error === 'ratelimit');
         if (slow.length) {  // RocketReach asked to slow down: wait for its per-minute window, then retry those once
-          await sleep(E.retry_wait_ms);
-          const again = await inTab(tab.id, lookupBatch, {people: ready.filter(j => slow.some(s => s.key === j.key)), E: {...E, concurrency: Math.min(4, E.concurrency)}});
+          await timed('pause', () => sleep(E.retry_wait_ms));
+          const again = await look({people: ready.filter(j => slow.some(s => s.key === j.key)), E: {...E, concurrency: Math.min(4, E.concurrency)}});
           res = res.map(x => again.find(a => a.key === x.key) || x);
         }
         const stop = res.find(x => x.state === 'login' || x.state === 'blocked');
@@ -137,11 +151,11 @@ async function runJob(job, E) {
           if (!x) return {person_id: j.key, state: 'error', error: 'no LinkedIn URL or name+company to match on'};
           return {person_id: j.key, state: x.state, profile: x.profile, error: x.error};
         }).filter(it => it.state !== 'login' && it.state !== 'blocked' && it.state !== 'skipped');
-        if (items.length) await api('/api/ext/results', {run_id: job.run_id, items});
+        if (items.length) await timed('save', () => api('/api/ext/results', {run_id: job.run_id, items}));
       }
       const after = await inTab(tab.id, exportsLeft, E);
       note = (note ? note + ' · ' : '') + `${people.length} lead(s) in ${Math.round((Date.now() - t0) / 1000)}s` +
-        (typeof before === 'number' && typeof after === 'number' ? `; RocketReach Person Exports ${before} before, ${after} after` : '');
+        (typeof before === 'number' && typeof after === 'number' ? `; RocketReach Person Exports ${before} before, ${after} after` : '') + '; ' + timingNote(T);
     }
   } catch (e) { status = 'failed'; note = 'Browser error: ' + e.message; }
   finally {
@@ -169,17 +183,17 @@ async function lookupBatch({people, E}) {
   const H = {'content-type': 'application/json', [E.csrf_header]: csrf};
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const stamps = window.__leaddeckStamps = window.__leaddeckStamps || [];   // shared across batches in this tab
-  async function slot() {                                                   // never more than E.per_minute lookups a minute
+  async function slot(t) {                                                  // never more than E.per_minute lookups a minute
     for (;;) {
       const now = Date.now(); while (stamps.length && now - stamps[0] > 60000) stamps.shift();
       if (stamps.length < E.per_minute) { stamps.push(now); return; }
-      await sleep(60000 - (now - stamps[0]) + 50);
+      await sleep(60000 - (now - stamps[0]) + 50); t.waitSlot += Date.now() - now;
     }
   }
-  async function call(method, url, body) {
+  async function call(t, method, url, body) {
     for (let attempt = 0; attempt < 4; attempt++) {
       const r = await fetch(url, {method, headers: H, credentials: 'include', body: body ? JSON.stringify(body) : undefined});
-      if (r.status === 429) { await sleep(5000 * (attempt + 1)); continue; }
+      if (r.status === 429) { const s = Date.now(); t.limited++; await sleep(5000 * (attempt + 1)); t.wait429 += Date.now() - s; continue; }
       const text = await r.text();
       if (r.status === 401 || /\/login/.test(r.url)) throw {kind: 'login'};
       if (r.status === 403 || /<html/i.test(text.slice(0, 200))) throw {kind: /challenge|captcha|cf-/i.test(text) ? 'blocked' : 'login'};
@@ -190,25 +204,25 @@ async function lookupBatch({people, E}) {
   }
   const base = {...E.search_base, search_events_session_id: crypto.randomUUID()};
   const profileUrl = id => E.profile_path.replace('{id}', id);
-  async function one(p) {
+  async function one(p, t) {
     try {
       let found = null;
-      if (p.link) found = ((await call('POST', E.search_path, {...base, [E.search_link_field]: p.link})).people || [])[0] || null;
+      if (p.link) found = ((await call(t, 'POST', E.search_path, {...base, [E.search_link_field]: p.link})).people || [])[0] || null;
       if (!found && p.name) {   // same as the API: no public LinkedIn link -> name + current employer
-        const list = (await call('POST', E.search_path, {...base, [E.search_name_field]: p.name})).people || [];
+        const list = (await call(t, 'POST', E.search_path, {...base, [E.search_name_field]: p.name})).people || [];
         const want = (p.employer || '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 2);
         found = list.find(x => want.some(w => (x.current_employer || '').toLowerCase().includes(w))) || (list.length === 1 ? list[0] : null);
       }
       if (!found) return {key: p.key, state: 'none'};
       let prof = null;
-      if (found.has_pii) prof = (await call('GET', profileUrl(found.id)))[0];
+      if (found.has_pii) prof = (await call(t, 'GET', profileUrl(found.id)))[0];
       if (!prof || prof.status !== 'complete') {
-        await slot();
-        await call('POST', E.lookup_path, {...E.lookup_extra, [E.lookup_ids_field]: [found.id]});   // = "Get Contact Info"
+        await slot(t);
+        await call(t, 'POST', E.lookup_path, {...E.lookup_extra, [E.lookup_ids_field]: [found.id]});   // = "Get Contact Info"
         for (let i = 0; i < E.poll_max; i++) {
-          prof = (await call('GET', profileUrl(found.id)))[0];
+          prof = (await call(t, 'GET', profileUrl(found.id)))[0];
           if (prof && (prof.status === 'complete' || prof.status === 'failed')) break;
-          await sleep(E.poll_ms);
+          const s = Date.now(); await sleep(E.poll_ms); t.waitProfile += Date.now() - s;
         }
       }
       return {key: p.key, state: prof && prof.status === 'complete' ? 'ok' : 'error', profile: prof, error: prof ? '' : 'no profile'};
@@ -220,7 +234,8 @@ async function lookupBatch({people, E}) {
   const out = new Array(people.length); let next = 0, stop = false;
   async function worker() {
     while (!stop && next < people.length) {
-      const i = next++; out[i] = await one(people[i]);
+      const i = next++, s = Date.now(), t = {ms: 0, limited: 0, wait429: 0, waitSlot: 0, waitProfile: 0};
+      out[i] = await one(people[i], t); t.ms = Date.now() - s; out[i].t = t;
       if (out[i].state === 'login' || out[i].state === 'blocked') stop = true;
     }
   }

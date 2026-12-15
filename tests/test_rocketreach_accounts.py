@@ -167,3 +167,25 @@ def test_jobs_carry_the_lookup_recipe_and_old_extensions_are_asked_to_update():
     new = ext.post("/api/ext/next", headers={"X-LeadDeck-Token": tok, "X-LeadDeck-Ext-Version": EXTENSION_VERSION}).get_json()
     assert new["job"] and new["engine"] == ENGINE                                     # the recipe comes from the server
     assert ana.get("/api/me/rocketreach").get_json()["extension_outdated"] is False
+
+
+def test_extension_run_note_says_where_the_time_went():
+    """The real background.js against a fake RocketReach: p2 gets one 429 (5 s wait), p3's profile needs 8 polls."""
+    import json, pathlib, shutil, subprocess
+    import pytest
+    from app.rocketreach_routes import ENGINE
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    js = pathlib.Path(__file__).with_name("extension_run.js")
+    r = subprocess.run([node, str(js), json.dumps(ENGINE)], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout)
+    assert out["finish"]["status"] == "ok" and [x["state"] for x in out["results"]] == ["ok"] * 3
+    assert all(set(x) <= {"person_id", "state", "profile", "error"} for x in out["results"])   # timings stay out of the data
+    note = out["finish"]["note"]
+    assert note.startswith("3 lead(s) in 11s; RocketReach Person Exports 100 before, 100 after; ")
+    assert "lookups 8s, retry pause 0s, saving 3s; RocketReach slow-downs (429): 1; " in note
+    assert "slowest person 8s (429 waits 0s, speed limit 0s, waiting for profile 8s)" in note
+    assert len(note) < 500
+    assert out["calls"].count(ENGINE["search_path"]) == 4 and out["calls"].count(ENGINE["lookup_path"]) == 3   # no extra calls
