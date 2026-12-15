@@ -123,21 +123,6 @@ def _pick_primary(db: Database, pid: int, kind: str, company_domain: str) -> Non
         db.update("people", pid, {"phone": cps[0]["value"]})
 
 
-def repick_primary_emails(db: Database) -> list[int]:
-    """One-off repair: re-choose the primary email for every enriched person with the current rules.
-    Returns the ids whose primary changed. Safe to run more than once."""
-    changed = []
-    for r in db.query("SELECT DISTINCT person_id FROM contact_points WHERE kind='email' ORDER BY person_id"):
-        pid = r["person_id"]
-        before = db.one("SELECT value FROM contact_points WHERE person_id=? AND kind='email' AND is_primary=1", (pid,))
-        with db.transaction():
-            _pick_primary(db, pid, "email", _company_domain(db, pid))
-        after = db.one("SELECT value FROM contact_points WHERE person_id=? AND kind='email' AND is_primary=1", (pid,))
-        if (before or {}).get("value") != (after or {}).get("value"):
-            changed.append(pid)
-    return changed
-
-
 def _store(db: Database, person: dict, provider: Provider, res: ProviderResult) -> None:
     ts = now_iso()
     # a lead a tool gave only as a profile link (no name/title): take them from the matched profile, blanks only

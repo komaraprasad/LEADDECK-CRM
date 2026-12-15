@@ -157,11 +157,10 @@ def test_repick_fixes_personal_primary_but_keeps_manual_email(db):
     db.insert("contact_points", {"person_id": a, "kind": "email", "value": "a@gmail.com", "provider": "rocketreach", "provider_grade": "A", "verification": "valid", "is_primary": 1})
     db.insert("contact_points", {"person_id": a, "kind": "email", "value": "a@acme.com", "provider": "rocketreach", "provider_grade": "A", "verification": "valid", "is_primary": 0})
     db.insert("contact_points", {"person_id": b, "kind": "email", "value": "b@acme.com", "provider": "rocketreach", "provider_grade": "A", "verification": "valid", "is_primary": 1})
-    changed = E.repick_primary_emails(db)
-    assert changed == [a]
+    for pid in (a, b, a):   # twice for a: choosing again changes nothing
+        E._pick_primary(db, pid, "email", E._company_domain(db, pid))
     assert _primary(db, a) == ["a@acme.com"] and db.one("SELECT email FROM people WHERE id=?", (a,))["email"] == "a@acme.com"
     assert db.one("SELECT email FROM people WHERE id=?", (b,))["email"] == "typed-by-user@yahoo.com"  # never came from enrichment
-    assert E.repick_primary_emails(db) == []  # idempotent
 
 
 def test_cap_stops_exactly_and_no_extra_calls(db):

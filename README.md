@@ -53,7 +53,7 @@ app/
   static/           HTML pages, app.js, app.css
 extension/          The LeadDeck browser extension (Chrome / Edge), downloaded by users from the Sync page
 scripts/            init_env.py (local .env), manage_user.py (add user / reset password),
-                    fix_primary_emails.py (re-pick primary emails), ci_failures_to_annotations.py (CI)
+                    ci_failures_to_annotations.py (CI)
 tests/              pytest suite (offline; network is blocked in tests)
 ```
 
