@@ -5,7 +5,7 @@ from app.config import Settings
 from app.db import Database
 from app.merge import upsert_records
 from app.providers.base import ContactValue, ProviderError, ProviderResult
-from app.providers.fake import FakeProvider
+from tests.fake_provider import FakeProvider
 from app.providers.rocketreach import RocketReach, parse_profile
 from app.records import NormalizedRecord
 from app.web import create_app

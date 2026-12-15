@@ -46,7 +46,7 @@ app/
   normalize.py      LinkedIn URL / domain / name normalization
   leads.py          Lead queries, filters, display context
   enrich.py         Enrichment runs, primary-email choice, do-not-contact, erase
-  providers/        RocketReach adapter (+ a fake provider used by tests)
+  providers/        RocketReach adapter
   crm.py            Pipeline rules, tasks, notes, timeline, board
   analytics.py      Read-only analytics
   exporter.py       CSV / Excel export; importer.py reads a tool's own export file
