@@ -7,7 +7,6 @@ from app.db import Database, now_iso
 
 PAGES = ("leads",)
 MAX_PER_USER = 50
-VIEW_KEYS = (*L.FILTER_KEYS, "sort", "dir")
 
 
 def clean_view_filters(raw: dict) -> dict:

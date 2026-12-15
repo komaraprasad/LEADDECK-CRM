@@ -39,9 +39,6 @@ _SHEET_ONLY = {"hiring_status", "first_seen", "title_only", "headline_role", "co
 EXPORT_COLUMNS = [(k, h) for k, h, _, _ in COLUMNS if k not in _SHEET_ONLY]     # CSV / All Leads column set
 _COL = {k: (h, g, w) for k, h, g, w in COLUMNS}
 
-_BASE = ["display_name", "name_source", "role", "headline", "lead_type", "linkedin_url", "company_name", "company_industry", "company_size",
-         "email", "email_status", "needs_review", "personal_email", "all_emails", "phone", "all_phones", "company_phone", "location"]
-_STATUS = ["tools", "do_not_contact_text", "last_seen"]
 TOOL_COLUMNS = {
     # agreed from Hiring Badge Finder's own export; it gives no email/phone, so those are the enrichment group
     "hiringbadge": ["display_name", "title_only", "headline", "lead_type", "linkedin_url", "company_name", "company_industry",

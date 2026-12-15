@@ -1,4 +1,4 @@
-"""TalentPulse GET /api/leads -> candidate people (fields read from reference/talentpulse-main)."""
+"""TalentPulse GET /api/leads -> candidate people."""
 from __future__ import annotations
 from datetime import timezone
 from app.records import NormalizedRecord, MapResult

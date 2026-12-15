@@ -216,7 +216,7 @@ def _lookup_all(db: Database, provider: Provider, todo: list[dict], run_id: int,
 
 
 def record_one(db: Database, provider: Provider, p: dict, res: ProviderResult, run_id: int) -> str:
-    """Save one lookup result exactly the same way for every method (API, website, helper). Returns its status."""
+    """Save one lookup result exactly the same way for every method (API or browser extension). Returns its status."""
     item_note = None
     if res.status == "matched":
         same, item_note = check_identity(p, res)
@@ -235,7 +235,7 @@ def record_one(db: Database, provider: Provider, p: dict, res: ProviderResult, r
     return res.status
 
 
-# ------------------------------------------------- runs done by the LeadDeck Helper on a PC
+# ------------------------------------------------- runs done by the user's browser extension
 HELPER_STALE_MIN = 15  # a browser run with no progress for this long is marked failed
 RESUME_S = 90          # a browser run silent this long is handed back to the same user's extension (it resumes)
 MAX_RUN_MIN = 30       # and a run is never retried for longer than this in total
@@ -256,7 +256,7 @@ def queue_run(db: Database, provider: Provider, cid: int, lead_cap: int, user: s
 
 
 def claim_next(db: Database, owner: str | None = None) -> dict | None:
-    """Give the helper the oldest queued run (and fail helper runs that stopped reporting)."""
+    """Give the extension its user's oldest queued run (and fail runs whose browser stopped reporting)."""
     import json
     from datetime import datetime, timedelta, timezone
     cutoff = (datetime.now(timezone.utc) - timedelta(minutes=HELPER_STALE_MIN)).isoformat(timespec="seconds")

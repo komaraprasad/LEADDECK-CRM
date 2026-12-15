@@ -56,7 +56,6 @@ button:hover,.btn:hover{transform:translateY(-1px);box-shadow:0 1px 0 rgba(255,2
 button:active,.btn:active{transform:translateY(0) scale(.97);box-shadow:0 1px 2px rgba(91,61,245,.3)}
 button.ghost,.btn.ghost{background:#fff;color:#2c3560;border:1px solid #d3daea;box-shadow:none}
 button.ghost:hover,.btn.ghost:hover{border-color:#aeb9d8;background:#f8f9fe;box-shadow:0 3px 8px rgba(23,28,74,.07)}
-button.danger{background:linear-gradient(180deg,#f0636a,var(--bad))}
 button:disabled{opacity:.45;cursor:not-allowed;transform:none;box-shadow:none}
 button.small{padding:3px 11px;font-size:12.5px;border-radius:999px}
 button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,.lcard:focus-visible{outline:2px solid var(--aqua);outline-offset:2px}
@@ -239,7 +238,6 @@ td.nw{white-space:nowrap}
 .chart .col:hover,.chart .col:focus{opacity:.75;outline:none}
 .chart .col.z{fill:var(--line)}
 .tip{position:fixed;z-index:50;pointer-events:none;background:var(--ink);color:#fff;font-size:13px;padding:6px 10px;border-radius:8px;opacity:0;transition:opacity .12s;max-width:240px}
-.mini{height:6px;background:#eef0f8;border-radius:4px;margin-bottom:4px;max-width:140px}.mini i{display:block;height:100%;background:var(--brand);border-radius:4px}
 .msg.warn{background:#fff4e3;color:#8a4b00}
 .foot{margin-top:6px;max-width:80ch}
 @keyframes grow{from{transform:scaleX(0)}to{transform:scaleX(1)}}

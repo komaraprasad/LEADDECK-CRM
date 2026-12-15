@@ -338,16 +338,16 @@ def test_web_recheck_and_items(wapp):
 
 def test_employer_phone_saved_as_company_phone_not_direct(db):
     prof = {"emails": [{"email": "a@x.com", "smtp_valid": "valid"}], "phones": [],
-            "current_employer_phone": {"number": "+91 65000 00000", "grade": "B", "validity": "valid", "type": "office"}}
+            "current_employer_phone": {"number": "+91 90000 00004", "grade": "B", "validity": "valid", "type": "office"}}
     r = parse_profile(prof)
-    assert r.phones == [] and [(c.value, c.verification, c.grade) for c in r.company_phones] == [("+91 65000 00000", "valid", "B")]
+    assert r.phones == [] and [(c.value, c.verification, c.grade) for c in r.company_phones] == [("+91 90000 00004", "valid", "B")]
     a = mkperson(db, "A", "u1")
     E.run_enrichment(db, FakeProvider({a: r}), mkcamp(db, [a]), 5, 5)
     assert db.one("SELECT phone FROM people WHERE id=?", (a,))["phone"] is None  # never passed off as a direct line
-    cp = db.one("SELECT kind, is_primary FROM contact_points WHERE value='+91 65000 00000'")
+    cp = db.one("SELECT kind, is_primary FROM contact_points WHERE value='+91 90000 00004'")
     assert cp == {"kind": "company_phone", "is_primary": 1}
     from app.leads import export_rows
-    assert export_rows(db, ids=[a])[0]["company_phone"] == "+91 65000 00000"
+    assert export_rows(db, ids=[a])[0]["company_phone"] == "+91 90000 00004"
     # company-phone-only profile still counts as matched
     assert parse_profile({"current_employer_phone": {"number": "1"}}).status == "matched"
 
@@ -384,20 +384,20 @@ def prof_for(name, employer, email="x@x.com"):
 
 
 def test_check_identity_rules():
-    p = {"full_name": "Testa Sample", "company_name": "Simplotel"}
-    assert E.check_identity(p, prof_for("Testa Sample", "Simplotel")) == (True, None)
-    assert E.check_identity(p, prof_for("Sample, Testa", "simplotel hospitality"))[0] is True  # word order/case/extra words
-    same, note = E.check_identity(p, prof_for("Priya Sharma", "Simplotel"))
+    p = {"full_name": "Anita Sampleton", "company_name": "Examplotel"}
+    assert E.check_identity(p, prof_for("Anita Sampleton", "Examplotel")) == (True, None)
+    assert E.check_identity(p, prof_for("SAMPLETON, Anita", "examplotel hospitality"))[0] is True  # word order/case/extra words
+    same, note = E.check_identity(p, prof_for("Priya Sharma", "Examplotel"))
     assert same is False and "name mismatch" in note
-    same, note = E.check_identity(p, prof_for("Testa Sample", "Other Corp"))
+    same, note = E.check_identity(p, prof_for("Anita Sampleton", "Other Corp"))
     assert same is True and "employer differs" in note
     assert E.check_identity(p, ProviderResult("matched")) == (True, None)  # nothing to compare: cannot disprove
     assert E.check_identity({"full_name": None, "company_name": None}, prof_for("A B", "C")) == (True, None)
 
 
 def test_mismatch_is_charged_not_saved_and_reported(db):
-    a, b, c3 = mkperson(db, "Testa Sample", "u1", "Simplotel"), mkperson(db, "Real Person", "u2", "Acme"), mkperson(db, "Job Changer", "u3", "Acme")
-    prov = FakeProvider({a: prof_for("Priya Sharma", "Simplotel", "wrong@x.com"), b: prof_for("Real Person", "Acme", "ok@x.com"),
+    a, b, c3 = mkperson(db, "Anita Sampleton", "u1", "Examplotel"), mkperson(db, "Real Person", "u2", "Acme"), mkperson(db, "Job Changer", "u3", "Acme")
+    prov = FakeProvider({a: prof_for("Priya Sharma", "Examplotel", "wrong@x.com"), b: prof_for("Real Person", "Acme", "ok@x.com"),
                          c3: prof_for("Job Changer", "NewCo", "jc@x.com")})
     camp = mkcamp(db, [a, b, c3])
     run = E.run_enrichment(db, prov, camp, 10, 10)
@@ -470,15 +470,15 @@ def test_company_industry_and_size_are_shown_and_exported(db):
 # ---- contacts a tool gives only as a LinkedIn link (JobHarvest)
 def test_url_only_contact_is_searchable_and_gets_a_display_name(db):
     from app.leads import list_leads, get_lead, name_from_linkedin
-    a = mkperson(db, None, "https://www.linkedin.com/in/test-person-1a2b3c", "Example Retail")
+    a = mkperson(db, None, "https://www.linkedin.com/in/riya-sampleton-12ab34cd5", "Example Retail")
     b = mkperson(db, None, "https://www.linkedin.com/in/samplename", "Example Retail")
-    assert name_from_linkedin("https://www.linkedin.com/in/test-person-1a2b3c/") == "Test Person"
+    assert name_from_linkedin("https://www.linkedin.com/in/riya-sampleton-12ab34cd5/") == "Riya Sampleton"
     assert name_from_linkedin("https://www.linkedin.com/in/samplename") == "Samplename"
     assert name_from_linkedin("https://www.linkedin.com/in/ACwAAB12345xyz") is None  # opaque id, not a name
     assert name_from_linkedin(None) is None
     assert list_leads(db, {"q": "samplena"})["total"] == 1
     row = {r["id"]: r for r in list_leads(db, {})["items"]}[a]
-    assert row["full_name"] is None and row["display_name"] == "Test Person" and row["name_from_url"]
+    assert row["full_name"] is None and row["display_name"] == "Riya Sampleton" and row["name_from_url"]
     assert get_lead(db, b)["display_name"] == "Samplename"
     named = mkperson(db, "Real Name", "https://www.linkedin.com/in/something-else")
     r2 = get_lead(db, named)

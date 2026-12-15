@@ -37,13 +37,13 @@ def put(c, path, body):
 
 
 def test_web_profile_reads_the_websites_validity_and_confidence_grade():
-    web = {"status": "complete", "name": "Testb Sample", "emails": [
-        {"email": "testb@gmail.com", "validity": "valid", "confidence_grade": "A", "type": "personal"},
-        {"email": "sd@oldco.com", "validity": "invalid", "confidence_grade": "F", "type": "professional"},
-        {"email": "x@oldco.com", "validity": "unknown", "confidence_grade": "B", "type": "professional"}]}
+    web = {"status": "complete", "name": "Sara Example", "emails": [
+        {"email": "s.example@gmail.example", "validity": "valid", "confidence_grade": "A", "type": "personal"},
+        {"email": "sd@oldco.example", "validity": "invalid", "confidence_grade": "F", "type": "professional"},
+        {"email": "x@oldco.example", "validity": "unknown", "confidence_grade": "B", "type": "professional"}]}
     r = parse_web_profile(web)
     assert [(e.value, e.verification, e.grade, e.line_type) for e in r.emails] == [
-        ("testb@gmail.com", "valid", "A", "personal"), ("sd@oldco.com", "invalid", "F", "work"), ("x@oldco.com", "unknown", "B", "work")]
+        ("s.example@gmail.example", "valid", "A", "personal"), ("sd@oldco.example", "invalid", "F", "work"), ("x@oldco.example", "unknown", "B", "work")]
 
 
 def test_web_profile_parses_like_the_api_plus_office_lines():

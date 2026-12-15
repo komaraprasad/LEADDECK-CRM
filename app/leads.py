@@ -30,7 +30,7 @@ _FROM = "FROM people p LEFT JOIN companies c ON c.id = p.company_id LEFT JOIN cr
 
 
 def name_from_linkedin(url: str | None) -> str | None:
-    """Readable name guessed from a profile URL slug ('test-person-1a2b3c' -> 'Test Person').
+    """Readable name guessed from a profile URL slug ('riya-sampleton-12ab34cd5' -> 'Riya Sampleton').
     For display only, never for matching: it is a guess."""
     if not url or "/in/" not in url:
         return None
@@ -341,8 +341,8 @@ def _attach_tools(db: Database, rows: list[dict]) -> list[dict]:
     return rows
 
 
-# The name the page shows: the stored name, else the name read from the LinkedIn link ('.../in/Test Person-56' ->
-# 'Test Person 56', close enough to sort by). REPLACE/LOWER/TRIM only (and no literal '%', which breaks Postgres
+# The name the page shows: the stored name, else the name read from the LinkedIn link ('.../in/riya-sampleton-12' ->
+# 'riya sampleton 12', close enough to sort by). REPLACE/LOWER/TRIM only (and no literal '%', which breaks Postgres
 # parameter binding), so it is the same on SQLite and Postgres.
 _LINK_NAME = ("TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(COALESCE(p.linkedin_url,'')), 'https://', ''), "
               "'http://', ''), 'www.', ''), 'in.linkedin.com/in/', ''), 'linkedin.com/in/', ''), '-', ' '), '/', ''))")

@@ -11,14 +11,14 @@ LeadDeck pulls each tool's data, de-duplicates people across tools, enriches con
 | Page | What it does |
 |---|---|
 | **Tools** | Live health of the four tools, with links to open each one |
-| **Sync** | Pull data from each tool (dry run first, then live), or import a tool's own CSV/Excel export |
+| **Sync** | Pull data from each tool (dry run first, then live), import a tool's own CSV/Excel export, connect RocketReach, and (admins) add and list users |
 | **Leads** | Search, filter, sort, saved views, lead detail panel, bulk add to a campaign or the CRM, assign owner, CSV/Excel export |
-| **Campaigns** | Group leads, estimate and run RocketReach enrichment with credit and lead caps, campaign stats |
+| **Campaigns** | Group leads, preview and run RocketReach enrichment with a lead cap, campaign stats, export; admins can delete a campaign (its leads are kept) |
 | **CRM** | Kanban board by stage (drag or "Move to…" menu), tool and owner filters, idle-lead flags, notes, tasks, full timeline |
 | **Tasks** | Follow-ups by Overdue / Today / Upcoming / Done |
 | **Analytics** | Lead flow, contact coverage, pipeline funnel, per-tool comparison, enrichment results, lead types, top companies and locations |
 
-The Excel export has a sheet per tool with that tool's own columns (built from each tool's original export), an All Leads sheet, a Jobs sheet for JobHarvest, and a Summary.
+The Excel export has a sheet per tool with that tool's own columns (built from each tool's original export), an All Leads sheet, a Jobs sheet for JobHarvest, and a Summary. **Needs Review** gives the reason when the latest lookup lists a different employer than ours.
 
 ## How data flows
 
@@ -33,6 +33,9 @@ The Excel export has a sheet per tool with that tool's own columns (built from e
 ```
 app/
   web.py            Flask app: auth, leads, campaigns, sync, enrichment, export routes
+  auth.py           Password hashing, users, admin reset
+  rocketreach_routes.py  Each user's RocketReach connection and the browser extension's API
+  settings_store.py Encrypted keys and settings kept in the database
   crm_routes.py     CRM routes (board, stages, notes, tasks, outreach event intake)
   views.py          Saved views
   config.py         Settings from environment variables
@@ -48,6 +51,7 @@ app/
   analytics.py      Read-only analytics
   exporter.py       CSV / Excel export; importer.py reads a tool's own export file
   static/           HTML pages, app.js, app.css
+extension/          The LeadDeck browser extension (Chrome / Edge), downloaded by users from the Sync page
 scripts/            init_env.py (local .env), manage_user.py (add user / reset password),
                     fix_primary_emails.py (re-pick primary emails), ci_failures_to_annotations.py (CI)
 tests/              pytest suite (offline; network is blocked in tests)
@@ -75,6 +79,7 @@ Set in `.env` locally, or in the Render dashboard in production (see `.env.examp
 | `DATABASE_URL` | `sqlite:///leaddeck.db` locally; Neon connection string in production (required on Render) |
 | `SECRET_KEY` | long random string; the app refuses to start without one |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | first admin, created only when there are no users |
+| `ADMIN_RESET` | set to `1` for one deploy to apply `ADMIN_EMAIL` / `ADMIN_PASSWORD` to the existing admin, then delete it |
 | `ROCKETREACH_API_KEY` | optional company key; admins can paste it on the Sync page instead, and every user can add their own |
 | `ROCKETREACH_LOOKUP_TYPE` | default `premium` (includes phones) |
 | `ROCKETREACH_UNLIMITED` | default `true`: the plan has unlimited lookups, so lookups count 0 credits and the credit cap is hidden. Set `false` on a per-credit plan |
@@ -97,8 +102,10 @@ On the Sync page, **My RocketReach** lets each user choose how Run enrichment lo
   (Developer mode → Load unpacked) and open LeadDeck. The extension connects itself to the logged-in user (the page
   asks `/api/ext/pair` for a token and hands it over). Run enrichment then queues the job and the extension looks the
   people up in your browser with your own RocketReach login, using the same calls as RocketReach's "Get Contact
-  Info" (premium lookups: no Person Exports on unlimited plans). It sends RocketReach's profiles back and LeadDeck saves them with the same parser as the API. About 25 people a minute,
-  RocketReach's own website limit, which the extension never exceeds; it stops on a login page or a bot check.
+  Info" (premium lookups: no Person Exports on unlimited plans). It sends RocketReach's profiles back and LeadDeck saves
+  them with the same parser as the API. It starts at most 25 new lookups a minute, RocketReach's own website limit,
+  and stops on a login page or a bot check. Each run's note records the Person Exports before and after, and where
+  the time went.
   No RocketReach password or session reaches the server. The extension is a generic engine: every job carries the lookup recipe (`ENGINE` in
   `app/rocketreach_routes.py`: RocketReach paths, request body, field names, speed), so most changes reach every user
   from the server with no reinstall. When the engine itself changes, LeadDeck shows "Update available" (extract the

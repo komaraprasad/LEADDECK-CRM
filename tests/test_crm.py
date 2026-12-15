@@ -50,7 +50,7 @@ def test_enrichment_drives_stage_forward(db):
 
 
 def test_wrong_person_never_ready(db):
-    a = mkperson(db, "Testa T", "u1", "Simplotel")
+    a = mkperson(db, "Anita S", "u1", "Examplotel")
     camp = mkcamp(db, [a]); crm.backfill(db)
     r = ok("w@x.com"); r.matched_name = "Someone Else"
     run_enrich(db, camp, {a: r})
