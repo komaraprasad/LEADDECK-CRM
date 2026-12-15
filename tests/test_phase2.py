@@ -841,3 +841,29 @@ def test_delete_campaign_refused_while_run_active(wapp):
     r = c.delete(f"/api/campaigns/{cid}")
     assert r.status_code == 409 and "still queued or running" in r.get_json()["error"]
     assert db.one("SELECT 1 AS x FROM campaigns WHERE id=?", (cid,))
+
+
+def test_exports_say_who_needs_review_and_why(db):
+    """Needs Review is filled for exactly the leads the campaign counts, names the other employer, and follows the latest lookup."""
+    import io
+    from openpyxl import load_workbook
+    from app.exporter import TOOL_COLUMNS, build_csv, build_xlsx
+    from app.leads import export_rows
+    same, moved, wrong, new = (mkperson(db, n, u, "Acme") for n, u in (("Same Job", "u1"), ("Job Changer", "u2"), ("Wrong Person", "u3"), ("Not Looked", "u4")))
+    db.insert("lead_sources", {"person_id": moved, "tool": "jobharvest", "kind": "person", "source_key": "k9"})
+    camp = mkcamp(db, [same, moved, wrong, new])
+    E.run_enrichment(db, FakeProvider({same: prof_for("Same Job", "Acme"), moved: prof_for("Job Changer", "NewCo"), wrong: prof_for("Priya Sharma", "Acme")}), camp, 10, 10)
+    rows = export_rows(db, ids=[same, moved, wrong, new])
+    got = {r["full_name"]: r["needs_review"] for r in rows}
+    assert "provider lists NewCo" in got.pop("Job Changer") and set(got.values()) == {""}
+    assert sum(bool(r["needs_review"]) for r in rows) == E.campaign_stats(db, camp)["needs_review"] == 1
+    assert all("needs_review" in cols for cols in TOOL_COLUMNS.values())
+    text = build_csv(rows).decode("utf-8-sig")
+    assert "Needs Review" in text.splitlines()[0] and "Employer differs from our record: provider lists NewCo" in text
+    ws = load_workbook(io.BytesIO(build_xlsx(rows)))["JobHarvest"]
+    cells = dict(zip([c.value for c in ws[1]], [c.value for c in ws[2]]))
+    assert cells["Name"] == "Job Changer" and cells["Needs Review"].startswith("Employer differs")
+    run = db.insert("enrichment_runs", {"campaign_id": camp, "provider": "fake", "status": "ok"})
+    db.insert("enrichment_items", {"run_id": run, "person_id": moved, "provider": "fake", "status": "matched"})   # a later lookup agrees
+    assert export_rows(db, ids=[moved])[0]["needs_review"] == ""
+    assert export_rows(db, ids=[]) == []

@@ -18,7 +18,7 @@ COLUMNS = [
     ("display_name", "Name", "lead", 24), ("name_source", "Name Source", "lead", 13), ("role", "Title", "lead", 30),
     ("headline", "Headline", "lead", 40), ("lead_type", "Lead Type", "lead", 16), ("linkedin_url", "LinkedIn", "lead", 16),
     ("company_name", "Company", "company", 26), ("company_industry", "Company Industry", "company", 24), ("company_size", "Company Size", "company", 13),
-    ("email", "Email", "contact", 32), ("email_status", "Email Status", "contact", 12), ("personal_email", "Personal Email", "contact", 28),
+    ("email", "Email", "contact", 32), ("email_status", "Email Status", "contact", 12), ("needs_review", "Needs Review", "contact", 44), ("personal_email", "Personal Email", "contact", 28),
     ("all_emails", "All Emails", "contact", 42), ("comment_emails", "Other Emails In Comments", "contact", 34),
     ("phone", "Phone", "contact", 18), ("all_phones", "All Phones", "contact", 32), ("company_phone", "Company Phone", "contact", 18),
     ("search_role", "Searched Role", "candidate", 22), ("experience", "Experience", "candidate", 11), ("skills", "Skills", "candidate", 36),
@@ -40,27 +40,27 @@ EXPORT_COLUMNS = [(k, h) for k, h, _, _ in COLUMNS if k not in _SHEET_ONLY]     
 _COL = {k: (h, g, w) for k, h, g, w in COLUMNS}
 
 _BASE = ["display_name", "name_source", "role", "headline", "lead_type", "linkedin_url", "company_name", "company_industry", "company_size",
-         "email", "email_status", "personal_email", "all_emails", "phone", "all_phones", "company_phone", "location"]
+         "email", "email_status", "needs_review", "personal_email", "all_emails", "phone", "all_phones", "company_phone", "location"]
 _STATUS = ["tools", "do_not_contact_text", "last_seen"]
 TOOL_COLUMNS = {
     # agreed from Hiring Badge Finder's own export; it gives no email/phone, so those are the enrichment group
     "hiringbadge": ["display_name", "title_only", "headline", "lead_type", "linkedin_url", "company_name", "company_industry",
                     "company_size", "company_website", "hiring_for", "hiring_status", "location", "first_seen", "last_seen",
-                    "email", "email_status", "personal_email", "all_emails", "phone", "all_phones", "company_phone", "tools"],
+                    "email", "email_status", "needs_review", "personal_email", "all_emails", "phone", "all_phones", "company_phone", "tools"],
     # agreed from JobHarvest's own export: contacts come as a link only, so Title / Location are enrichment
     "jobharvest": ["display_name", "name_source", "lead_type", "linkedin_url", "company_name", "company_industry", "company_size",
                    "company_url", "hiring_for", "job_location", "job_url", "first_seen", "last_seen",
-                   "title_only", "location", "email", "email_status", "personal_email", "all_emails", "phone", "all_phones",
+                   "title_only", "location", "email", "email_status", "needs_review", "personal_email", "all_emails", "phone", "all_phones",
                    "company_phone", "tools"],
     # agreed with the user from CommentMiner's own export; enrichment columns kept (empty until enriched)
     "commentminer": ["display_name", "headline_role", "lead_type", "linkedin_url", "company_name", "company_website", "company_url",
                      "tool_emails", "comment_emails", "phone", "comment_count", "all_comments", "post_title", "post_url",
-                     "latest_interaction", "email_status", "personal_email", "all_emails", "all_phones", "company_phone",
+                     "latest_interaction", "email_status", "needs_review", "personal_email", "all_emails", "all_phones", "company_phone",
                      "title_only", "location", "tools"],   # Title / Location: CommentMiner gives none; enrichment fills them
     # agreed from TalentPulse's own export (candidates: no employer industry/size); phone & extra emails come
     # only from enrichment, so they close the sheet with the other enrichment columns
     "talentpulse": ["display_name", "title_only", "headline", "lead_type", "linkedin_url", "company_name", "experience", "location",
-                    "open_to_work", "skills", "search_role", "qualification", "email", "email_status", "first_seen", "last_seen",
+                    "open_to_work", "skills", "search_role", "qualification", "email", "email_status", "needs_review", "first_seen", "last_seen",
                     "phone", "personal_email", "all_emails", "all_phones", "company_phone", "tools"],
 }
 # Shown even when empty in a sheet: an empty Email/Phone column tells the reader what is still missing.
@@ -103,6 +103,8 @@ def _value(r: dict, k: str):
         return (v or "unknown").replace("_", " ").capitalize()
     if k == "email_status":
         return (v or "").capitalize()
+    if k == "needs_review":
+        return (v or "")[:1].upper() + (v or "")[1:]
     if k == "title_only":
         return r.get("title") or ""
     if k == "headline_role":

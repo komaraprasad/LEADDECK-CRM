@@ -24,7 +24,7 @@ def check_identity(person: dict, res: ProviderResult) -> tuple[bool, str | None]
     note = None
     co, pe = _tokens(person.get("company_name")), _tokens(res.matched_employer)
     if co and pe and not (co & pe):
-        note = "employer differs from our record (job change or wrong match): review"
+        note = f"employer differs from our record: provider lists {str(res.matched_employer).strip()[:80]} (job change or wrong match): review"
     return True, note
 
 

@@ -447,7 +447,14 @@ def export_rows(db: Database, filters: dict | None = None, ids: list[int] | None
     else:
         where, params = _where(clean_filters(filters or {}))
         rows = db.query(f"{_SELECT} WHERE {where} ORDER BY p.last_seen DESC, p.id DESC LIMIT {MAX_EXPORT}", params)
+    # the latest lookup decides, as in the campaign's "Needs review" count: an older doubt that a newer lookup cleared is gone
+    review: dict[int, str] = {}
+    if rows:
+        ph = ",".join("?" for _ in rows)
+        for i in db.query(f"SELECT person_id, status, match_note FROM enrichment_items WHERE person_id IN ({ph}) ORDER BY id", [r["id"] for r in rows]):
+            review[i["person_id"]] = (i["match_note"] or "") if i["status"] == "matched" else ""
     for r in _attach_tools(db, rows):
+        r["needs_review"] = review.get(r["id"], "")
         r["tools"] = ", ".join(r["tools"])
         r["do_not_contact_text"] = "YES" if r.get("do_not_contact") else ""
     return rows
