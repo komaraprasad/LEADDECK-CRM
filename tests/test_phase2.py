@@ -954,3 +954,18 @@ def test_remove_lead_from_campaign_keeps_the_lead(wapp):
     assert c.delete(f"/api/campaigns/{camp}/leads/{a}").get_json() == {"removed": 1}
     assert [x["id"] for x in c.get(f"/api/campaigns/{camp}").get_json()["leads"]] == [b]
     assert db.one("SELECT 1 AS x FROM people WHERE id=?", (a,))
+
+
+def test_preview_says_who_was_already_looked_up_and_not_found(db):
+    a, b, c, d = (mkperson(db, f"Sample {n}", f"u{n}", "Acme") for n in range(4))
+    prov = FakeProvider({a: ok("a@acme.com"), b: ProviderResult("not_found"), c: ProviderResult("not_found")})
+    E.run_enrichment(db, prov, mkcamp(db, [a, b, c]), 5, 5)
+    camp = mkcamp(db, [a, b, c, d])
+    e = E.estimate(db, camp, prov)
+    assert (e["would_look_up"], e["skipped"]["already_enriched"], e["skipped_not_found"]) == (1, 3, 2)
+    assert E.campaign_stats(db, camp)["not_found"] == 2
+    prov.script[b] = ok("b@acme.com")                                       # found when tried again: no longer counted as not found
+    E.run_enrichment(db, prov, camp, 5, 5, person_ids=[b], include_done=True)
+    assert E.estimate(db, camp, prov)["skipped_not_found"] == 1 and E.campaign_stats(db, camp)["not_found"] == 1
+    run = E.run_enrichment(db, FakeProvider({d: ok("d@acme.com")}), camp, 5, 5)
+    assert run["matched"] == 1 and run["skipped"] == 3                      # shown in the run's Skipped column

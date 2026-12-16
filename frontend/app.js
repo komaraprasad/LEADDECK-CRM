@@ -524,18 +524,19 @@ const LD = (() => {
         : 'No runs in this campaign. ' + stats.looked_up + ' of its leads ' + (stats.looked_up === 1 ? 'was' : 'were') + ' already looked up in earlier campaigns.';
       async function loadRuns() {
         const d = await api('/api/enrich/runs?campaign_id=' + id);
-        runs.replaceChildren(d.items.length ? tscroll(el('table', {}, el('thead', {}, el('tr', {}, ...['Started', 'Status', 'Found', 'Not found', 'Errors', 'Credits', 'Note'].map(h => el('th', {}, h)))),
+        runs.replaceChildren(d.items.length ? tscroll(el('table', {}, el('thead', {}, el('tr', {}, ...['Started', 'Status', 'Found', 'Not found', 'Skipped', 'Errors', 'Credits', 'Note'].map(h => el('th', {}, h)))),
           el('tbody', {}, ...d.items.slice(0, 5).map(r => el('tr', {}, el('td', { class: 'nw' }, when(r.started)), el('td', {}, el('span', { class: 'tag ' + (r.status === 'ok' ? 'cand' : r.status === 'failed' ? 'bad' : r.status === 'running' || r.status === 'queued' ? 'live' : '') }, r.status)),
-            el('td', {}, r.matched), el('td', {}, r.not_found), el('td', {}, r.errors), el('td', { class: 'nw' }, cfg.unlimited ? String(r.credits_used) : r.credits_used + ' / cap ' + r.credit_cap), el('td', {}, r.note || '')))))) : el('div', { class: 'mut' }, noRuns()));
+            el('td', {}, r.matched), el('td', {}, r.not_found), el('td', { title: 'Not looked up in this run, mostly because they already were' }, r.skipped || 0), el('td', {}, r.errors), el('td', { class: 'nw' }, cfg.unlimited ? String(r.credits_used) : r.credits_used + ' / cap ' + r.credit_cap), el('td', {}, r.note || '')))))) : el('div', { class: 'mut' }, noRuns()));
         return d.items[0];
       }
       const estBtn = el('button', { class: 'ghost', onclick: e => busy(e.currentTarget, async () => {
         try {
           const e = await api('/api/campaigns/' + id + '/enrich/estimate', { method: 'POST', json: { lead_cap: +leadCap.value } });
-          const sk = Object.entries(e.skipped).filter(([, n]) => n).map(([k, n]) => n + ' ' + k.replace(/_/g, ' ')).join(', ') || 'none';
+          const sk = Object.entries(e.skipped).filter(([k, n]) => n && k !== 'already_enriched' && k !== 'has_verified_email').map(([k, n]) => n + ' ' + k.replace(/_/g, ' ')).join(', ') || 'none';
           const lookups = Math.min(e.would_look_up, +leadCap.value || e.would_look_up);
-          const before = e.skipped.already_enriched + e.skipped.has_verified_email;
-          msg(out, `${e.would_look_up} new lead${e.would_look_up === 1 ? '' : 's'} in this run${before ? ` (${before === e.campaign_leads - e.would_look_up ? 'the other ' : ''}${before} ${before === 1 ? 'was' : 'were'} already looked up)` : ''}, of ${e.campaign_leads} in the campaign. ` + (cfg.extension ? 'No Person Exports: your browser extension looks them up with your RocketReach login.' : cfg.unlimited ? 'Each person RocketReach finds uses one of your Person Exports.' : `Estimated cost: ${e.estimated_credits} credits (hard cap ${creditCap.value}).`) + ` Skipped: ${sk}.` + (e.configured ? '' : cfg.extension ? ' Set up the LeadDeck extension first (Sync page → My RocketReach).' : ' RocketReach is not connected yet.'), e.configured);
+          const done = e.skipped.already_enriched + e.skipped.has_verified_email, miss = e.skipped_not_found, leads = n => n + ' lead' + (n === 1 ? '' : 's');
+          const again = done ? `, ${done} skipped (already looked up${miss ? (miss === done ? ', not found' : ', ' + miss + ' of them not found') : ''})` : '';
+          msg(out, `${leads(e.would_look_up).replace(' ', ' new ')} in this run${again}, of ${e.campaign_leads} in the campaign. ` + (cfg.extension ? 'No Person Exports: your browser extension looks them up with your RocketReach login.' : cfg.unlimited ? 'Each person RocketReach finds uses one of your Person Exports.' : `Estimated cost: ${e.estimated_credits} credits (hard cap ${creditCap.value}).`) + (sk === 'none' ? '' : ` Also skipped: ${sk}.`) + (e.configured ? '' : cfg.extension ? ' Set up the LeadDeck extension first (Sync page → My RocketReach).' : ' RocketReach is not connected yet.'), e.configured);
           preview = { ok: e.configured && lookups > 0, why: !e.configured ? (cfg.extension ? 'Set up the LeadDeck extension first.' : 'Connect RocketReach first.') : !lookups ? 'No one in this campaign needs a lookup.' : '' }; runGate();
         } catch (er) { msg(out, er.message); }
       }) }, cfg.unlimited ? 'Preview' : 'Estimate cost');
@@ -579,11 +580,11 @@ const LD = (() => {
       stats = await api('/api/campaigns/' + id + '/enrich/stats');
       const pct = v => v == null ? 'n/a' : Math.round(v * 100) + '%';
       if (stats.looked_up) enrichCard.append(el('div', { class: 'grid', style: 'margin-top:12px' }, ...[
-        ['Looked up', stats.looked_up], ['Profile matched', stats.matched + ' (' + pct(stats.match_rate) + ')'], ['Has any contact', stats.has_any_contact + ' (' + pct(stats.any_contact_rate) + ')'], ['Valid email', stats.with_valid_email + ' (' + pct(stats.valid_email_rate) + ')'], ['Email needs checking', stats.email_needs_checking], ['Personal email only', stats.personal_email_only],
+        ['Looked up', stats.looked_up], ['Profile matched', stats.matched + ' (' + pct(stats.match_rate) + ')'], ['Not found', stats.not_found], ['Has any contact', stats.has_any_contact + ' (' + pct(stats.any_contact_rate) + ')'], ['Valid email', stats.with_valid_email + ' (' + pct(stats.valid_email_rate) + ')'], ['Email needs checking', stats.email_needs_checking], ['Personal email only', stats.personal_email_only],
         ['Direct phone', stats.with_direct_phone + ' (' + pct(stats.direct_phone_rate) + ')'], ['Company phone only', stats.company_phone_only], ['No phone at all', stats.no_phone_at_all],
         ['Wrong person (not saved)', stats.wrong_person], ['Needs review', stats.needs_review], ['Credits used', stats.credits_used], ['Credits per valid email', stats.credits_per_valid_email == null ? 'n/a' : stats.credits_per_valid_email]]
         .map(([l, v]) => el('div', { class: 'card' }, el('div', { class: 'stat' }, v), el('div', { class: 'mut' }, l)))),
-        el('div', { class: 'mut', style: 'margin-top:10px' }, 'Totals cover all leads in this campaign, including ones looked up earlier. "Profile matched" means RocketReach knows the person; "Has any contact" means there is an email or a phone. "Valid email" counts verified emails at the lead\'s own company; "Email needs checking" is a verified one at another company or on a system address.'),
+        el('div', { class: 'mut', style: 'margin-top:10px' }, 'Totals cover all leads in this campaign, including ones looked up earlier. "Profile matched" means RocketReach knows the person; "Not found" means it does not, and they are not looked up again automatically; "Has any contact" means there is an email or a phone. "Valid email" counts verified emails at the lead\'s own company; "Email needs checking" is a verified one at another company or on a system address.'),
         el('div', { class: 'mut' }, '"Valid" is the provider\'s own check, not an independent test. Credits are counted by LeadDeck; compare with your provider dashboard.'));
       await loadRuns();
     }

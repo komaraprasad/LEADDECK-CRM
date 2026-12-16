@@ -37,6 +37,7 @@ Every contact rule and number comes from `backend/contact_quality.py`. Campaign 
 |---|---|
 | Looked up | RocketReach was asked about the lead at least once |
 | Profile matched | The latest lookup found the person's profile, with or without contact details |
+| Not found | The latest lookup did not find the person. They are not looked up again automatically; use **Re-check** on the lead's row in the campaign |
 | Has any contact / No contact | There is / is not an email, a direct phone or a company phone |
 | Has email | A usable email of their own, from a tool or RocketReach; invalid ones and other people's are left out |
 | Valid email (verified work email) | RocketReach checked an address at the lead's own company |

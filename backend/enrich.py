@@ -42,29 +42,32 @@ def eligible(db: Database, cid: int, provider: Provider, person_ids: list[int] |
     if person_ids is not None:
         ids = [i for i in ids if i in set(person_ids)]
     people = _people(db, ids)
-    done = {r["person_id"] for r in db.query(
-        "SELECT person_id FROM enrichment_items WHERE provider=? AND status IN ('matched','not_found','mismatch')", (provider.name,))}
+    done = {r["person_id"]: r["status"] for r in db.query(   # the latest answer per person
+        "SELECT person_id, status FROM enrichment_items WHERE provider=? AND status IN ('matched','not_found','mismatch') ORDER BY id", (provider.name,))}
     has_valid = {r["person_id"] for r in db.query("SELECT person_id FROM contact_points WHERE kind='email' AND verification='valid'")}
+    missed = 0   # of the already looked up: RocketReach did not find them then
     todo, skipped = [], {"do_not_contact": 0, "already_enriched": 0, "has_verified_email": 0, "cannot_match": 0}
     for p in people:
         if p["do_not_contact"]:
             skipped["do_not_contact"] += 1
         elif p["id"] in done and not include_done:
             skipped["already_enriched"] += 1
+            missed += done[p["id"]] == "not_found"
         elif p["id"] in has_valid and not include_done:
             skipped["has_verified_email"] += 1
         elif not (p["linkedin_url"] or (p["full_name"] and p["company_name"] and not getattr(provider, "needs_linkedin_url", False))):
             skipped["cannot_match"] += 1
         else:
             todo.append(p)
-    return {"people": todo, "skipped": skipped, "total": len(people)}
+    return {"people": todo, "skipped": skipped, "skipped_not_found": missed, "total": len(people)}
 
 
 def estimate(db: Database, cid: int, provider: Provider, lead_cap: int | None = None, person_ids: list[int] | None = None, include_done: bool = False) -> dict:
     e = eligible(db, cid, provider, person_ids, include_done)
     n = len(e["people"]) if not lead_cap else min(len(e["people"]), lead_cap)
     return {"provider": provider.name, "configured": provider.configured(), "campaign_leads": e["total"],
-            "eligible": len(e["people"]), "would_look_up": n, "estimated_credits": provider.estimate(n), "skipped": e["skipped"]}
+            "eligible": len(e["people"]), "would_look_up": n, "estimated_credits": provider.estimate(n), "skipped": e["skipped"],
+            "skipped_not_found": e["skipped_not_found"]}
 
 
 def _pick_primary(db: Database, pid: int, kind: str) -> None:
