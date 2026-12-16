@@ -662,8 +662,8 @@ const LD = (() => {
           const ch = (await api('/api/contacts/recheck')).changes; rcApply.hidden = !ch.length;
           if (!ch.length) return msg(rcOut, 'Nothing to change: every lead already follows the current rules.', true);
           rcOut.replaceChildren(el('div', { class: 'mut', style: 'margin:10px 0' }, plural(leadsIn(ch)) + ' would change. Nothing is saved until you click Apply changes.'),
-            tscroll(el('table', {}, el('thead', {}, el('tr', {}, ...['Lead', 'What', 'Now', 'After'].map(h => el('th', {}, h)))),
-              el('tbody', {}, ...ch.map(c => el('tr', {}, el('td', {}, c.name || 'Lead ' + c.lead), el('td', {}, c.field.replace(/_/g, ' ')), el('td', {}, String(c.old || '—')), el('td', {}, String(c.new || '—'))))))));
+            tscroll(el('table', {}, el('thead', {}, el('tr', {}, ...['Lead', 'Company', 'Email', 'What', 'Now', 'After', 'Reason'].map(h => el('th', {}, h)))),
+              el('tbody', {}, ...ch.map(c => el('tr', {}, el('td', {}, c.name || 'Lead ' + c.lead), el('td', {}, c.company || '—'), el('td', {}, c.email || '—'), el('td', {}, c.field.replace(/_/g, ' ')), el('td', {}, String(c.old || '—')), el('td', {}, String(c.new || '—')), el('td', {}, c.reason)))))));
         } catch (e) { msg(rcOut, e.message); }
       }) }, 'Preview');
       main.append(el('div', { class: 'card' }, el('h3', { style: 'margin-top:0' }, 'Re-check existing leads'),

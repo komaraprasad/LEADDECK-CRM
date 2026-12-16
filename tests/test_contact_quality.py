@@ -301,6 +301,18 @@ def test_flagged_verified_emails_are_not_work_emails():
     assert kind("testa@gmail.com") == "personal" and kind() == ""
 
 
+def test_why_no_work_email():
+    def why(*points, **kw):
+        x = lead(*points, **kw)
+        return CQ.why_no_work_email(CQ.assess(x), x)
+    assert why(point("t@acme.com")) == ""
+    assert why(point("t@fb.com"), point("testa@gmail.com")) == "verified email is at fb.com, which does not look like Acme"
+    assert why(point("t@greenhouse.acme.com")) == "verified email is on a job-board or system address (greenhouse.acme.com)"
+    assert why(point("testa@gmail.com")) == "the only verified email is personal (gmail.com)"
+    assert why(point("zzsample1@gmail.com"), full_name="Marisol R") == "the only email found looks like another person's"
+    assert why(point("t@acme.com", "unknown")) == "no email is verified" and why() == "no usable email"
+
+
 # ---------------------------------------------------- re-check existing leads
 def old_lead(db, n, mails, main, stage="ready", raw="{}"):
     """A lead as an earlier version left it: `main` is both the stored email and the primary one."""
@@ -364,7 +376,8 @@ def test_recheck_on_the_site_is_admin_only_and_needs_confirmation(wapp):
     old_lead(db, 1, ["t@fb.com"], "t@fb.com")
     admin = logged(app)
     d = admin.get("/api/contacts/recheck").get_json()
-    assert d["applied"] is False and {"field": "stage", "lead": 1, "name": "Testa Person", "new": "enriched", "old": "ready"} in d["changes"]
+    assert d["applied"] is False and {"field": "stage", "lead": 1, "name": "Testa Person", "company": "Acme", "email": "t@fb.com", "new": "enriched", "old": "ready",
+                                    "reason": "verified email is at fb.com, which does not look like Acme"} in d["changes"]
     assert admin.post("/api/contacts/recheck", json={}).status_code == 400
     assert db.one("SELECT stage FROM crm_leads")["stage"] == "ready"
     auth.create_user(db, "plain@example.com", "plainpass123", "user")

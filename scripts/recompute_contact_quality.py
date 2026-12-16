@@ -32,7 +32,7 @@ def main(argv=None, db: Database | None = None) -> int:
         db = Database(os.environ.get("DATABASE_URL") or Settings().database_url)
     changes = recheck_contacts(db, apply=a.apply, actor="recompute script")
     for c in changes:
-        print(f"lead {c['lead']}: {c['field']}: {c['old'] or '(blank)'} -> {c['new'] or '(blank)'}")
+        print(f"lead {c['lead']}: {c['field']}: {c['old'] or '(blank)'} -> {c['new'] or '(blank)'}  [{c['company'] or 'no company'}; {c['email'] or 'no email'}; {c['reason']}]")
     leads = len({c["lead"] for c in changes})
     print(f"{leads} lead(s) changed." if a.apply else f"{leads} lead(s) would change. Nothing was written" + ("; add --apply to make the changes." if leads else "."))
     return 0

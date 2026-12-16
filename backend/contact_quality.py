@@ -269,6 +269,24 @@ def review_reasons(a: dict, lead: dict) -> list[str]:
     return why
 
 
+def why_no_work_email(a: dict, lead: dict) -> str:
+    """In words: why this lead has no verified email at its own company ("" when it has one)."""
+    if a["verified_work_email"]:
+        return ""
+    kind_of = lambda c: classify_email(c["value"], lead.get("company_name"), lead.get("company_website"), c.get("line_type"))
+    valid = [c for c in a["emails"] if c["verification"] == "valid"]
+    domains = lambda *kinds: ", ".join(dict.fromkeys(domain_of(c["value"]) for c in valid if kind_of(c) in kinds))
+    if domains("mismatch"):
+        return f"verified email is at {domains('mismatch')}, which does not look like {lead.get('company_name')}"
+    if domains("system"):
+        return f"verified email is on a job-board or system address ({domains('system')})"
+    if domains("personal"):
+        return f"the only verified email is personal ({domains('personal')})"
+    if a["hidden_emails"]:
+        return "the only email found looks like another person's"
+    return "no email is verified" if a["email"] else "no usable email"
+
+
 # --------------------------------------------------------------- many leads
 def summarize(leads: list[dict]) -> dict:
     """Every contact number the app shows, for any group of leads (rows from load()):

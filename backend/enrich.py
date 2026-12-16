@@ -95,7 +95,7 @@ def _pick_primary(db: Database, pid: int, kind: str) -> None:
 
 def recheck_contacts(db: Database, apply: bool = False, actor: str = "system") -> list[dict]:
     """Apply today's rules to leads looked up earlier, from stored data only (no lookups). Returns every change as
-    {lead, name, field, old, new}; nothing is written unless apply=True. Running it again changes nothing.
+    {lead, name, company, email, field, old, new, reason}; nothing is written unless apply=True. Running it again changes nothing.
       - main email: only one that came from enrichment is ever replaced, never one a tool gave; all addresses are kept
       - stage: only Ready -> Enriched, when the lead has no verified email at its company. No other stage is touched
       - quality, score and valid email kind are computed when shown, so they are reported here but not stored
@@ -125,7 +125,10 @@ def recheck_contacts(db: Database, apply: bool = False, actor: str = "system") -
             continue
         diff = [(f, o, n) for f, o, n in (("main email", x["email"] or "", b["email"]), *((k, a[k], b[k]) for k in ("valid_email_kind", "quality", "score")),
                                           ("stage", "ready" if demote else "", "enriched" if demote else "")) if o != n]
-        changes += [{"lead": pid, "name": x["full_name"] or "", "field": f, "old": o, "new": n} for f, o, n in diff]
+        # `email` is the main one after the change; `reason` lets a person judge each change before applying it
+        why = lambda f: CQ.why_no_work_email(b, x) if f == "stage" else "a better address is already saved for this lead" if f == "main email" else "follows from the new main email"
+        changes += [{"lead": pid, "name": x["full_name"] or "", "company": x["company_name"] or "", "email": b["email"], "field": f, "old": o, "new": n,
+                     "reason": why(f)} for f, o, n in diff]
         todo.append((pid, demote, diff))
     if apply and todo:
         with db.transaction():
