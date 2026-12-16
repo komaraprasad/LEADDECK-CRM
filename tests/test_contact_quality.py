@@ -32,6 +32,8 @@ def lead(*points, **kw):
     ("t@samplecloud.cloud", "Samplecloud", "samplecloud.com", "work"), ("t@sample.cloud", "Sample", "wrong-guess.com", "work"), ("t@sample.io", "Sample Labs", "", "work"),
     ("t@sampletonsolution.com", "Sampleton Solutions", "sampleton.co.in", "work"), ("t@tcs.com", "Tata Consultancy Services", "", "work"), ("t@fb.com", "Meta", "", "work"),
     ("t@anything.com", None, "", "work"),
+    ("t@fadv.com", "First Advantage", "", "work"), ("t@e.fadv.com", "First Advantage", "", "work"), ("t@mdlz.com", "Mondelēz International", "", "work"),   # shortened names
+    ("t@fadvx.com", "First Advantage", "", "mismatch"), ("t@mdlz.com", "Madison Sample", "", "mismatch"), ("t@smpl.com", "Simple", "", "work"), ("t@advance.com", "First Advantage", "", "mismatch"),
     ("t@greenhouse.acme.com", "Acme", "acme.com", "system"), ("t@jobs.acme.co.in", "Acme", "", "system"),
     ("t@lever.co", "Lever", "", "work"), ("t@jobs.co.in", "Jobs", "", "work"), ("t@results-cx.com", "ResultsCX", "", "work"),
     ("t@fb.com", "Examplo AI", "", "mismatch"), ("t@capgemini.com", "IBM", "ibm.com", "mismatch"), ("t@othertech.com", "Sampleton Technologies", "", "mismatch"),

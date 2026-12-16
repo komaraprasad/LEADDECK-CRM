@@ -52,6 +52,24 @@ def _company_words(name: str | None) -> tuple[list[str], list[str]]:
     return words, [w for w in words if w not in _GENERIC_WORDS] or words
 
 
+def _short_for(label: str, words: list[str]) -> bool:
+    """Is `label` a shortened company name? Either the start of every word in order ("sadv" for Sample Advantage), or one
+    word's consonants, first and last included ("smpltn" or "sptn" for Sampleton). Strict, so chance matches stay rare."""
+    def starts(rest: str, left: list[str]) -> bool:
+        if not left:
+            return not rest
+        return any(rest[:n] == left[0][:n] and starts(rest[n:], left[1:]) for n in range(1, min(len(rest), len(left[0])) + 1))
+    if len(label) >= 4 and len(words) > 1 and starts(label, words):
+        return True
+    if len(label) < 4 or re.search(r"[aeiou0-9]", label):
+        return False
+    for w in words:
+        letters, bare = iter(w), re.sub(r"[aeiou]", "", w)
+        if len(w) >= 6 and w[0] == label[0] and bare[-1:] == label[-1] and all(c in letters for c in label):
+            return True
+    return False
+
+
 def domain_fits_company(domain: str, company_website: str | None, company_name: str | None) -> bool:
     """Could this email domain be the company's? Same site, or a domain that resembles the name (sample.cloud for Sample Inc,
     tcs.com for Tata Consultancy Services). Deliberately generous: only a clearly different domain is a mismatch, and a
@@ -71,7 +89,7 @@ def domain_fits_company(domain: str, company_website: str | None, company_name: 
     initials = {"".join(w[0] for w in ws) for ws in (words, key) if len(ws) > 1}
     whole = "".join(words)
     return any((len(x) > 2 and x in whole) or any(len(w) > 2 and w in x for w in key) or "".join(key) in x
-               or any(x == i or (len(i) > 2 and x.startswith(i)) for i in initials) for x in mine)
+               or any(x == i or (len(i) > 2 and x.startswith(i)) for i in initials) or _short_for(x, words) or _short_for(x, key) for x in mine)
 
 
 def is_system_email_host(domain: str) -> bool:
