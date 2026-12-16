@@ -318,10 +318,13 @@ def _attach_tools(db: Database, rows: list[dict]) -> list[dict]:
                           f"WHERE verification <> 'invalid' AND kind IN ('email','phone') AND person_id IN ({ph}) "
                           f"ORDER BY person_id, kind, is_primary DESC, id", ids):
             allc.setdefault(c["person_id"], {"email": [], "phone": []})[c["kind"]].append(c)
+    from backend.enrich import is_personal_email, split_valid_emails   # enrich imports this module
+    work, personal = split_valid_emails([c for a in allc.values() for c in a["email"]])
     lab = lambda c: c["value"] + (" (" + c["line_type"] + ")" if c.get("line_type") else "")
     for r in rows:
         mine = allc.get(r["id"], {"email": [], "phone": []})
-        r["personal_email"] = next((c["value"] for c in mine["email"] if (c.get("line_type") or "") == "personal"), "")
+        r["personal_email"] = next((c["value"] for c in mine["email"] if is_personal_email(c["value"], c.get("line_type"))), "")
+        r["valid_email_kind"] = "work" if r["id"] in work else "personal" if r["id"] in personal else ""
         emails = [lab(c) for c in mine["email"]]
         tool_email = (r.get("email") or "").strip().lower()
         if tool_email and tool_email not in {(c["value"] or "").lower() for c in mine["email"]}:
@@ -455,8 +458,8 @@ def export_rows(db: Database, filters: dict | None = None, ids: list[int] | None
         for i in db.query(f"SELECT person_id, status, match_note FROM enrichment_items WHERE person_id IN ({ph}) ORDER BY id", [r["id"] for r in rows]):
             review[i["person_id"]] = (i["match_note"] or "") if i["status"] == "matched" else ""
             (matched.add if i["status"] == "matched" else matched.discard)(i["person_id"])
-    from backend.enrich import email_doubts   # enrich imports this module
-    for pid, why in email_doubts(db, sorted(matched)).items():
+    from backend.enrich import contact_doubts   # enrich imports this module
+    for pid, why in contact_doubts(db, sorted(matched)).items():
         review[pid] = "; ".join(x for x in (review[pid], why) if x)
     for r in _attach_tools(db, rows):
         r["needs_review"] = review.get(r["id"], "")

@@ -18,7 +18,7 @@ LeadDeck pulls each tool's data, de-duplicates people across tools, enriches con
 | **Tasks** | Follow-ups by Overdue / Today / Upcoming / Done |
 | **Analytics** | Lead flow, contact coverage, pipeline funnel, per-tool comparison, enrichment results, lead types, top companies and locations |
 
-The Excel export has a sheet per tool with that tool's own columns (built from each tool's original export), an All Leads sheet, a Jobs sheet for JobHarvest, and a Summary. **Needs Review** gives the reason when the latest lookup lists a different employer than ours, or when the main email is not on the company's domain.
+The Excel export has a sheet per tool with that tool's own columns (built from each tool's original export), an All Leads sheet, a Jobs sheet for JobHarvest, and a Summary. **Needs Review** gives the reason when the latest lookup lists a different employer than ours, or when the main email or phone should be checked before use (not on the company's domain, a system address, a number that cannot be right).
 
 ## How data flows
 

@@ -215,10 +215,11 @@ def build_xlsx(rows: list[dict], jobs: list[dict] | None = None) -> bytes:
     summary.append(["Exported " + datetime.now(timezone.utc).strftime("%d %b %Y, %H:%M UTC") + "  ·  " + str(len(rows)) + " leads"
                     + ("  ·  " + ", ".join(TOOL_LABELS.get(t, t) for t in tools_present) if tools_present else "")])
     summary.append([])
-    summary.append(["Sheet", "Leads", "With email", "With phone", "Employer contacts"])
+    summary.append(["Sheet", "Leads", "With email", "With phone", "Employer contacts", "Valid work email", "Personal email only"])
     sheets = ([("All Leads", rows)] if with_all else []) + [(TOOL_LABELS.get(t, t), per_tool[t]) for t in tools_present]
     for name, rs in sheets:
-        summary.append([name, len(rs), has(rs, "email"), has(rs, "phone"), sum(1 for r in rs if r.get("lead_type") == "employer_contact")])
+        summary.append([name, len(rs), has(rs, "email"), has(rs, "phone"), sum(1 for r in rs if r.get("lead_type") == "employer_contact"),
+                        *(sum(1 for r in rs if r.get("valid_email_kind") == k) for k in ("work", "personal"))])
     if jobs:
         summary.append(["Jobs (JobHarvest)", str(len(jobs)) + " jobs", "", "", str(sum(1 for j in jobs if j.get("contact_count"))) + " with a contact"])
     summary.append([])
@@ -236,10 +237,10 @@ def build_xlsx(rows: list[dict], jobs: list[dict] | None = None) -> bytes:
     summary["A1"].font = Font(bold=True, size=14)
     summary["A2"].font = Font(color="475569")
     summary.merge_cells("A2:E2")
-    for c in range(1, 6):
+    for c in range(1, 8):
         summary.cell(row=4, column=c).font = Font(bold=True, color="FFFFFF")
         summary.cell(row=4, column=c).fill = PatternFill("solid", fgColor="1E3A8A")
-    for col, w in zip("ABCDE", (26, 10, 12, 12, 18)):
+    for col, w in zip("ABCDEFG", (26, 10, 12, 12, 18, 17, 19)):
         summary.column_dimensions[col].width = w
     if with_all:
         _sheet(wb, "All Leads", rows, [k for k, _ in EXPORT_COLUMNS], auto_hide=True)

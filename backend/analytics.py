@@ -12,7 +12,8 @@ from datetime import date, datetime, timedelta, timezone
 from backend import crm
 from backend.config import TOOL_LABELS
 from backend.db import Database
-from backend.leads import SCORE_SQL, _FROM, _VALID_EMAIL, HAS_EMAIL_SQL
+from backend.enrich import split_valid_emails
+from backend.leads import SCORE_SQL, _FROM, HAS_EMAIL_SQL
 
 RANGES = (7, 30, 90)
 DEFAULT_DAYS = 30
@@ -87,6 +88,12 @@ def _stale(db: Database) -> int:
     return n
 
 
+def _valid_emails(db: Database, start: str = "", end: str = "9999") -> tuple[set[int], set[int]]:
+    """(people with a valid work email, people with only a valid personal one), for emails found in [start, end)."""
+    return split_valid_emails(db.query("SELECT person_id, kind, value, line_type, verification FROM contact_points WHERE kind='email' AND verification='valid' "
+                                       "AND COALESCE(found_at,'') >= ? AND COALESCE(found_at,'') < ?", (start, end)))
+
+
 def _period(db: Database, start: str, end: str) -> dict:
     """In-period totals for [start, end) so the current window can be compared with the one before it."""
     rng = (start, end)
@@ -95,7 +102,7 @@ def _period(db: Database, start: str, end: str) -> dict:
     looked = sum(int(r["n"]) for r in items)
     matched = sum(int(r["n"]) for r in items if r["status"] == "matched")
     credits = sum(int(r["credits"]) for r in items)
-    valid = _n(db, "SELECT COUNT(DISTINCT person_id) AS n FROM contact_points WHERE kind='email' AND verification='valid' AND found_at >= ? AND found_at < ?", rng)
+    valid = len(_valid_emails(db, *rng)[0])
     meetings = len([1 for r in db.query("SELECT DISTINCT person_id, detail FROM lead_events WHERE type='stage_change' AND created_at >= ? AND created_at < ?", rng)
                     if '"to": "meeting"' in (r["detail"] or "")])
     return {
@@ -117,10 +124,11 @@ def overview(db: Database, days: int = DEFAULT_DAYS, now: datetime | None = None
 
     # ---- leads and contact coverage
     total = _n(db, "SELECT COUNT(*) AS n FROM people")
+    work_email, personal_only = _valid_emails(db)
     leads = {
         "total": total,
         "in_campaigns": _n(db, "SELECT COUNT(DISTINCT person_id) AS n FROM campaign_leads"),
-        "valid_email": _n(db, f"SELECT COUNT(*) AS n FROM people p WHERE {_VALID_EMAIL}"),
+        "valid_email": len(work_email), "personal_email_only": len(personal_only),
         "with_phone": _n(db, "SELECT COUNT(*) AS n FROM people WHERE COALESCE(phone,'') <> ''"),
         "do_not_contact": _n(db, "SELECT COUNT(*) AS n FROM people WHERE do_not_contact=1"),
         "added_in_period": _n(db, "SELECT COUNT(*) AS n FROM people WHERE first_seen >= ?", (since,)),
@@ -137,7 +145,7 @@ def overview(db: Database, days: int = DEFAULT_DAYS, now: datetime | None = None
     looked = sum(r["n"] for r in items.values())
     matched = items.get("matched", {}).get("n", 0)
     credits = sum(int(r["credits"]) for r in items.values())
-    valid_found = _n(db, "SELECT COUNT(DISTINCT person_id) AS n FROM contact_points WHERE kind='email' AND verification='valid' AND found_at >= ?", (since,))
+    valid_found = len(_valid_emails(db, since)[0])
     credits_all = _n(db, "SELECT COALESCE(SUM(credits_used),0) AS n FROM enrichment_items")
     enrichment = {
         "lookups": looked, "matched": matched, "not_found": items.get("not_found", {}).get("n", 0),
@@ -187,13 +195,16 @@ def overview(db: Database, days: int = DEFAULT_DAYS, now: datetime | None = None
     }
 
     # ---- sources: which of the four tools produces reachable leads
-    src = db.query(f"SELECT s.tool AS tool, COUNT(*) AS leads, SUM(CASE WHEN {_VALID_EMAIL} THEN 1 ELSE 0 END) AS valid_email, "
+    src = db.query(f"SELECT s.tool AS tool, COUNT(*) AS leads, "
                    f"SUM(CASE WHEN COALESCE(p.phone,'') <> '' THEN 1 ELSE 0 END) AS with_phone, AVG({SCORE_SQL}) AS avg_score "
                    f"FROM (SELECT DISTINCT tool, person_id FROM lead_sources WHERE person_id IS NOT NULL) s "
                    f"JOIN people p ON p.id = s.person_id LEFT JOIN companies c ON c.id = p.company_id LEFT JOIN crm_leads cl ON cl.person_id = p.id "
                    f"GROUP BY s.tool ORDER BY leads DESC")
-    sources = [{"tool": r["tool"], "label": TOOL_LABELS.get(r["tool"], r["tool"]), "leads": r["leads"], "valid_email": int(r["valid_email"] or 0),
-                "with_phone": int(r["with_phone"] or 0), "valid_email_rate": _pct(int(r["valid_email"] or 0), r["leads"]),
+    by_tool: dict[str, int] = {}
+    for r in db.query("SELECT DISTINCT tool, person_id FROM lead_sources WHERE person_id IS NOT NULL"):
+        by_tool[r["tool"]] = by_tool.get(r["tool"], 0) + (r["person_id"] in work_email)
+    sources = [{"tool": r["tool"], "label": TOOL_LABELS.get(r["tool"], r["tool"]), "leads": r["leads"], "valid_email": by_tool.get(r["tool"], 0),
+                "with_phone": int(r["with_phone"] or 0), "valid_email_rate": _pct(by_tool.get(r["tool"], 0), r["leads"]),
                 "avg_score": round(float(r["avg_score"] or 0), 1)} for r in src]
 
     # ---- the same window, one period earlier, for "vs previous period" comparisons

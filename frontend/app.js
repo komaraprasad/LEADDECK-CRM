@@ -519,12 +519,14 @@ const LD = (() => {
       const out = el('div'), runs = el('div');
       const creditCap = el('input', { type: 'number', min: 1, value: cfg.default_credit_cap, style: 'width:90px' });
       const leadCap = el('input', { type: 'number', min: 1, value: cfg.default_lead_cap, style: 'width:90px' });
-      let timer = null;
+      let timer = null, stats = null;
+      const noRuns = () => !(stats && stats.looked_up) ? 'No enrichment runs yet.'
+        : 'No runs in this campaign. ' + stats.looked_up + ' of its leads ' + (stats.looked_up === 1 ? 'was' : 'were') + ' already looked up in earlier campaigns.';
       async function loadRuns() {
         const d = await api('/api/enrich/runs?campaign_id=' + id);
         runs.replaceChildren(d.items.length ? tscroll(el('table', {}, el('thead', {}, el('tr', {}, ...['Started', 'Status', 'Found', 'Not found', 'Errors', 'Credits', 'Note'].map(h => el('th', {}, h)))),
           el('tbody', {}, ...d.items.slice(0, 5).map(r => el('tr', {}, el('td', { class: 'nw' }, when(r.started)), el('td', {}, el('span', { class: 'tag ' + (r.status === 'ok' ? 'cand' : r.status === 'failed' ? 'bad' : r.status === 'running' || r.status === 'queued' ? 'live' : '') }, r.status)),
-            el('td', {}, r.matched), el('td', {}, r.not_found), el('td', {}, r.errors), el('td', { class: 'nw' }, cfg.unlimited ? String(r.credits_used) : r.credits_used + ' / cap ' + r.credit_cap), el('td', {}, r.note || '')))))) : el('div', { class: 'mut' }, 'No enrichment runs yet.'));
+            el('td', {}, r.matched), el('td', {}, r.not_found), el('td', {}, r.errors), el('td', { class: 'nw' }, cfg.unlimited ? String(r.credits_used) : r.credits_used + ' / cap ' + r.credit_cap), el('td', {}, r.note || '')))))) : el('div', { class: 'mut' }, noRuns()));
         return d.items[0];
       }
       const estBtn = el('button', { class: 'ghost', onclick: e => busy(e.currentTarget, async () => {
@@ -573,13 +575,14 @@ const LD = (() => {
               el('button', { class: 'ghost', onclick: safe(async () => { await api('/api/leads/' + r.id + '/do-not-contact', { method: 'POST', json: { value: !r.do_not_contact } }); toast(r.do_not_contact ? 'Contact allowed again' : 'Marked do not contact'); open(id); }) }, r.do_not_contact ? 'Allow contact' : 'Do not contact'),
               el('button', { class: 'ghost danger-text', onclick: async () => { if (!confirm('Permanently erase this person and all their data? This cannot be undone.')) return; try { await api('/api/leads/' + r.id, { method: 'DELETE' }); toast('Person erased'); open(id); loadList(); } catch (er) { msg(out, er.message); } } }, 'Erase'))))))))));
       if (scroll) detail.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
-      const stats = await api('/api/campaigns/' + id + '/enrich/stats');
+      stats = await api('/api/campaigns/' + id + '/enrich/stats');
       const pct = v => v == null ? 'n/a' : Math.round(v * 100) + '%';
       if (stats.looked_up) enrichCard.append(el('div', { class: 'grid', style: 'margin-top:12px' }, ...[
-        ['Looked up', stats.looked_up], ['Found anything', pct(stats.match_rate)], ['Valid email', stats.with_valid_email + ' (' + pct(stats.valid_email_rate) + ')'],
+        ['Looked up', stats.looked_up], ['Found anything', pct(stats.match_rate)], ['Valid email', stats.with_valid_email + ' (' + pct(stats.valid_email_rate) + ')'], ['Personal email only', stats.personal_email_only],
         ['Direct phone', stats.with_direct_phone + ' (' + pct(stats.direct_phone_rate) + ')'], ['Company phone only', stats.company_phone_only], ['No phone at all', stats.no_phone_at_all],
         ['Wrong person (not saved)', stats.wrong_person], ['Needs review', stats.needs_review], ['Credits used', stats.credits_used], ['Credits per valid email', stats.credits_per_valid_email == null ? 'n/a' : stats.credits_per_valid_email]]
         .map(([l, v]) => el('div', { class: 'card' }, el('div', { class: 'stat' }, v), el('div', { class: 'mut' }, l)))),
+        el('div', { class: 'mut', style: 'margin-top:10px' }, 'Totals cover all leads in this campaign, including ones looked up earlier. "Valid email" counts work emails only.'),
         el('div', { class: 'mut' }, '"Valid" is the provider\'s own check, not an independent test. Credits are counted by LeadDeck; compare with your provider dashboard.'));
       await loadRuns();
     }
@@ -999,7 +1002,7 @@ const LD = (() => {
     const all = d.funnel.filter(f => !f.terminal); let worst = null;
     for (let i = 2; i < all.length; i++) if (all[i - 1].reached) { const drop = all[i - 1].reached - all[i].reached; if (!worst || drop > worst.drop) worst = { from: all[i - 1], to: all[i], drop }; }
     if (worst && worst.drop > 0) out.push(['warn', 'Biggest drop-off', `${nf(worst.drop)} leads stop between ${worst.from.label} and ${worst.to.label} (${pc(worst.to.of_previous ?? 0)} move on).`]);
-    if (L.total && L.valid_email_rate != null && L.valid_email_rate < 25) out.push(['info', 'Next step', `${pc(L.has_email_rate ?? 0)} of leads have an email, but only ${pc(L.valid_email_rate)} are verified. Enriching a campaign raises this${d.enrichment.credits_per_valid_email ? ', at about ' + d.enrichment.credits_per_valid_email + ' credits per valid email' : ''}.`]);
+    if (L.total && L.valid_email_rate != null && L.valid_email_rate < 25) out.push(['info', 'Next step', `${pc(L.has_email_rate ?? 0)} of leads have an email, but only ${pc(L.valid_email_rate)} have a verified work email. Enriching a campaign raises this${d.enrichment.credits_per_valid_email ? ', at about ' + d.enrichment.credits_per_valid_email + ' credits per valid email' : ''}.`]);
     if (cur.leads_added !== prev.leads_added) out.push(['info', 'Lead flow', `${nf(cur.leads_added)} new leads in the last ${d.days} days, compared with ${nf(prev.leads_added)} in the ${d.days} days before.`]);
     if (d.tasks.overdue) out.push(['bad', 'Overdue', `${nf(d.tasks.overdue)} follow-up task${d.tasks.overdue === 1 ? ' is' : 's are'} overdue.`]);
     if (!out.length) return null;
@@ -1010,7 +1013,7 @@ const LD = (() => {
     if (!src.length) return el('div', { class: 'empty' }, 'No leads imported yet. Run a sync first.');
     src.forEach(s => { s.phone_rate = s.leads ? Math.round(1000 * (s.has_phone ?? s.with_phone) / s.leads) / 10 : 0; });
     const st = { key: 'leads' }, wrap = el('div'), total = src.reduce((a, s) => a + s.leads, 0);
-    const cols = [['leads', 'Leads', s => s.leads], ['has_email_rate', 'Has email', s => s.has_email_rate || 0], ['valid_email_rate', 'Verified email', s => s.valid_email_rate || 0], ['phone_rate', 'Has phone', s => s.phone_rate], ['enriched_rate', 'Enriched', s => s.enriched_rate || 0], ['avg_score', 'Avg. score', s => s.avg_score]];
+    const cols = [['leads', 'Leads', s => s.leads], ['has_email_rate', 'Has email', s => s.has_email_rate || 0], ['valid_email_rate', 'Verified work email', s => s.valid_email_rate || 0], ['phone_rate', 'Has phone', s => s.phone_rate], ['enriched_rate', 'Enriched', s => s.enriched_rate || 0], ['avg_score', 'Avg. score', s => s.avg_score]];
     const best = Object.fromEntries(cols.map(([k, , f]) => [k, Math.max(...src.map(f))]));
     const top = (k, v) => v === best[k] && src.length > 1 && v > 0 ? el('span', { class: 'best' }, 'Best') : null;
     function draw() {
@@ -1024,7 +1027,7 @@ const LD = (() => {
           el('td', {}, el('div', { class: 'cv' }, el('b', {}, pc(s.phone_rate)), el('span', { class: 'mut' }, nf(s.has_phone ?? s.with_phone) + ' leads'), top('phone_rate', s.phone_rate)), meter(s.phone_rate)),
           el('td', {}, el('div', { class: 'cv' }, el('b', {}, pc(s.enriched_rate ?? 0)), el('span', { class: 'mut' }, nf(s.enriched || 0) + ' leads'), top('enriched_rate', s.enriched_rate || 0)), meter(s.enriched_rate)),
           el('td', {}, el('div', { class: 'cv' }, ringFor(Math.round(s.avg_score), 'sm'), top('avg_score', s.avg_score)))))))),
-        el('div', { class: 'mut', style: 'margin-top:10px;font-size:13px' }, 'Has email counts any email (from the tool or from enrichment); Verified means RocketReach checked it. Click a heading to rank the tools by it. A lead found by two tools counts for both.'));
+        el('div', { class: 'mut', style: 'margin-top:10px;font-size:13px' }, 'Has email counts any email (from the tool or from enrichment); Verified work email means RocketReach checked it and it is not a personal address such as Gmail. Click a heading to rank the tools by it. A lead found by two tools counts for both.'));
     }
     draw(); return wrap;
   }
@@ -1077,12 +1080,12 @@ const LD = (() => {
         sec('Headline numbers', 'Arrows compare the last ' + days + ' days with the ' + days + ' days before'),
         el('div', { class: 'kpis k4' },
           kpi2({ label: 'New leads', value: cur.leads_added, sub: nf(L.total) + ' leads in total', dl: delta(cur.leads_added, prev.leads_added, { days }), sp: spark(L.by_day.map(r => r.added)) }),
-          kpi2({ label: 'Has email', value: pc(L.has_email_rate), sub: nf(L.has_email) + ' of ' + nf(L.total) + ' · ' + nf(L.valid_email) + ' verified', bar: L.has_email_rate, hint: 'Leads with any email, from the tool or from enrichment. Verified = RocketReach checked it as valid.' }),
+          kpi2({ label: 'Has email', value: pc(L.has_email_rate), sub: nf(L.has_email) + ' of ' + nf(L.total) + ' · ' + nf(L.valid_email) + ' verified work' + (L.personal_email_only ? ', ' + nf(L.personal_email_only) + ' personal only' : ''), bar: L.has_email_rate, hint: 'Leads with any email, from the tool or from enrichment. Verified work = RocketReach checked it as valid and it is not a personal address such as Gmail.' }),
           kpi2({ label: 'Has phone', value: pc(L.has_phone_rate), sub: nf(L.has_phone) + ' of ' + nf(L.total) + ' leads', bar: L.has_phone_rate }),
           kpi2({ label: 'Meetings booked', value: cur.meetings_booked, sub: nf(C.events_in_period) + ' CRM updates', dl: delta(cur.meetings_booked, prev.meetings_booked, { days }) }),
           kpi2({ label: 'Credits used', value: cur.credits, sub: nf(cur.lookups) + ' lookups', dl: delta(cur.credits, prev.credits, { days, good: 'none' }), sp: spark(E.by_day.map(r => r.credits)) }),
           kpi2({ label: 'Match rate', value: pc(cur.match_rate), sub: 'lookups that found the person', dl: delta(cur.match_rate, prev.match_rate, { days }), bar: cur.match_rate }),
-          kpi2({ label: 'Credits per valid email', value: cur.credits_per_valid_email == null ? '—' : String(cur.credits_per_valid_email), sub: nf(cur.valid_emails_found) + ' valid emails found · lower is better', dl: delta(cur.credits_per_valid_email, prev.credits_per_valid_email, { days, good: 'down' }) }),
+          kpi2({ label: 'Credits per valid email', value: cur.credits_per_valid_email == null ? '—' : String(cur.credits_per_valid_email), sub: nf(cur.valid_emails_found) + ' valid work emails found · lower is better', dl: delta(cur.credits_per_valid_email, prev.credits_per_valid_email, { days, good: 'down' }) }),
           kpi2({ label: 'Open tasks', value: T.open, sub: T.overdue ? nf(T.overdue) + ' overdue' : 'none overdue', tone: T.overdue ? 'warn' : '', dl: el('span', { class: 'dl flat' }, nf(cur.tasks_done) + ' done in ' + days + ' days') })),
         el('div', { class: 'card' }, columnChart(L.by_day, 'added', 'new leads', 'New leads per day (date the tool collected them)', true),
           el('div', { class: 'mut', style: 'margin-top:8px;font-size:13px' }, nf(prev.leads_added) + ' new leads in the ' + days + ' days before.')),

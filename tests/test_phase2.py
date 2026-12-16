@@ -895,3 +895,80 @@ def test_main_email_away_from_the_company_needs_review(db):
     assert got[c] == "main email is a personal address (gmail.com)"
     assert "provider lists NewCo" in got[e] and "; main email is at newco.com" in got[e]
     assert E.campaign_stats(db, camp)["needs_review"] == 3                                # the campaign screen counts the same leads
+
+
+def test_personal_email_and_system_host_rules():
+    assert E.is_personal_email("sample@yahoo.com") and E.is_personal_email("hr.x@gmail.com") and E.is_personal_email("a@own-site.com", "personal")
+    assert not E.is_personal_email("sample.k@acme.com")
+    for host in ("greenhouse.valtech.com", "jobs.acme.com", "mail.acme.co.in"):
+        assert E.is_system_email_host(host), host
+    for host in ("hcltech.com", "results-cx.com", "lever.co", "jobs.co.in", "mail.com", "email.com", "uk.acme.com", ""):
+        assert not E.is_system_email_host(host), host
+
+
+def test_phone_looks_valid():
+    for n in ("+91 94000 00000", "+91 280 000 0000", "+91 510 000 0000", "+91 22 0000 0000", "+91 (0)80 0000 0000", "+91 1800 000 0000",   # mobile, area codes, toll-free
+              "+1 512-000-0000", "+353 50 000 0000", "+1 512-000-0000 ext 12", "9482000000"):
+        assert E.phone_looks_valid(n), n
+    for n in ("+91 441189", "+91 94000 000000", "+91 94000 0000", "+1 5551", "+44 1234 5678 9012 3456", "12345", "", None):
+        assert not E.phone_looks_valid(n), n
+
+
+def _valid_mails(*mails, phone=None, office=None):
+    r = ProviderResult("matched", [ContactValue(m, "valid") for m in mails], [ContactValue(phone, "valid")] if phone else [],
+                       [ContactValue(office, "valid")] if office else [], credits_used=1)
+    r.matched_name = r.matched_employer = None
+    return r
+
+
+def test_valid_email_counts_work_addresses_only_everywhere(db):
+    import io
+    from openpyxl import load_workbook
+    from backend.analytics import overview
+    from backend.exporter import build_xlsx
+    from backend.leads import export_rows
+    ids = [mkperson(db, f"Sample {i}", f"u{i}", "Acme") for i in range(29)]
+    for i in ids:
+        db.insert("lead_sources", {"person_id": i, "tool": "hiringbadge", "kind": "person", "source_key": f"k{i}"})
+    script = {i: _valid_mails(f"p{i}@acme.com") for i in ids[:23]}
+    script[ids[23]] = _valid_mails("both@gmail.com", "both@acme.com")                       # work and personal: counts as work
+    script.update({i: _valid_mails(f"p{i}@gmail.com") for i in ids[24:27]})                 # 27 valid in all, 3 personal only
+    script[ids[27]] = ProviderResult("matched", [ContactValue("guess@acme.com", "unverified")], credits_used=1)
+    camp = mkcamp(db, ids)
+    E.run_enrichment(db, FakeProvider(script), camp, 50, 50)
+    s = E.campaign_stats(db, camp)
+    assert (s["with_valid_email"], s["personal_email_only"]) == (24, 3)
+    a = overview(db)
+    assert (a["leads"]["valid_email"], a["leads"]["personal_email_only"], a["enrichment"]["valid_emails_found"], a["sources"][0]["valid_email"]) == (24, 3, 24, 24)
+    rows = export_rows(db, ids=ids)
+    ws = load_workbook(io.BytesIO(build_xlsx(rows)))["Summary"]
+    total = dict(zip([c.value for c in ws[4]], [c.value for c in ws[5]]))
+    assert (total["Valid work email"], total["Personal email only"], total["With email"]) == (24, 3, 28)
+    assert {r["personal_email"] for r in rows if r["id"] == ids[23]} == {"both@gmail.com"}   # recognised without the provider's label
+
+
+def test_bad_phone_and_system_address_need_review(db):
+    from backend.leads import export_rows
+    a, b, c = (mkperson(db, n, u, "Acme") for n, u in (("Short Phone", "u1"), ("Job Board", "u2"), ("All Good", "u3")))
+    camp = mkcamp(db, [a, b, c])
+    E.run_enrichment(db, FakeProvider({a: _valid_mails("a@acme.com", phone="+91 441189", office="+91 12"), b: _valid_mails("b@greenhouse.acme.com"),
+                                       c: _valid_mails("c@acme.com", phone="+91 94000 00000", office="+91 1800 000 0000")}), camp, 10, 10)
+    rows = {r["id"]: r for r in export_rows(db, ids=[a, b, c])}
+    assert rows[a]["needs_review"] == ("phone number looks invalid (+91 441189): check before calling; "
+                                       "company phone number looks invalid (+91 12): check before calling")
+    assert rows[a]["phone"] == "+91 441189"                                                 # flagged, never removed
+    assert rows[b]["needs_review"] == "email subdomain looks like a job-board or system address (greenhouse.acme.com)"
+    assert rows[c]["needs_review"] == "" and E.campaign_stats(db, camp)["needs_review"] == 2
+
+
+def test_stats_of_a_campaign_without_runs(wapp):
+    app, _ = wapp
+    db = app.config["DB"]
+    c, pid = logged(app), mkperson(db, "Sample One", "u1", "Acme")
+    first, second, empty = mkcamp(db, [pid]), mkcamp(db, [pid]), mkcamp(db, [])
+    E.run_enrichment(db, FakeProvider({pid: _valid_mails("s@acme.com")}), first, 5, 5)
+    r = c.get(f"/api/campaigns/{second}/enrich/stats")
+    assert r.status_code == 200 and r.get_json()["looked_up"] == 1                          # looked up in the first campaign ...
+    assert c.get(f"/api/enrich/runs?campaign_id={second}").get_json()["items"] == []        # ... so this one has boxes but no runs
+    r = c.get(f"/api/campaigns/{empty}/enrich/stats")
+    assert r.status_code == 200 and r.get_json()["personal_email_only"] == 0
