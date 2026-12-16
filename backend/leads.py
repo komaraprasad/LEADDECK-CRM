@@ -2,6 +2,7 @@
 from __future__ import annotations
 import json
 import re
+from backend import contact_quality as CQ
 from backend.db import Database, now_iso
 
 LEAD_TYPES = ("candidate", "employer_contact", "unknown")
@@ -11,21 +12,7 @@ SORT_KEYS = ("name", "title", "company", "location", "score", "stage", "last_see
 QUALITIES = ("high", "medium", "low")
 STAGE_KEYS = ("new", "enriched", "ready", "contacted", "replied", "interested", "meeting", "won", "lost", "not_a_fit")
 
-# Contact quality score (0-100): how reachable a lead is. Transparent and based only on stored contact data.
-#   verified email 50 | any other usable email 20 | direct phone 35 | company phone only 10 | found by 2+ tools 15
-_VALID_EMAIL = "EXISTS (SELECT 1 FROM contact_points x WHERE x.person_id = p.id AND x.kind='email' AND x.verification='valid')"
-_BAD_EMAIL = "EXISTS (SELECT 1 FROM contact_points x WHERE x.person_id = p.id AND x.kind='email' AND x.is_primary=1 AND x.verification='invalid')"
-_COMPANY_PHONE = "EXISTS (SELECT 1 FROM contact_points x WHERE x.person_id = p.id AND x.kind='company_phone')"
-SCORE_SQL = (f"(CASE WHEN {_VALID_EMAIL} THEN 50 WHEN COALESCE(p.email,'') <> '' AND NOT {_BAD_EMAIL} THEN 20 ELSE 0 END"
-             f" + CASE WHEN COALESCE(p.phone,'') <> '' THEN 35 WHEN {_COMPANY_PHONE} THEN 10 ELSE 0 END"
-             " + CASE WHEN (SELECT COUNT(DISTINCT s.tool) FROM lead_sources s WHERE s.person_id = p.id) >= 2 THEN 15 ELSE 0 END)")
 _STAGE_SQL = "COALESCE(cl.stage, 'new')"
-# "Has email", one definition for Analytics, the Leads filter and exports: at least one of the person's own emails
-# that is not marked invalid -- the tool's email (unless a check marked that address invalid) or any email a
-# provider found (valid, unverified/unknown, work or personal). Emails seen in comments are not the person's own.
-HAS_EMAIL_SQL = ("((COALESCE(TRIM(p.email),'') <> '' AND NOT EXISTS (SELECT 1 FROM contact_points xi WHERE xi.person_id = p.id "
-                 "AND xi.kind='email' AND xi.verification='invalid' AND LOWER(xi.value) = LOWER(TRIM(p.email)))) "
-                 "OR EXISTS (SELECT 1 FROM contact_points x WHERE x.person_id = p.id AND x.kind='email' AND x.verification <> 'invalid'))")
 _FROM = "FROM people p LEFT JOIN companies c ON c.id = p.company_id LEFT JOIN crm_leads cl ON cl.person_id = p.id"
 
 
@@ -215,8 +202,6 @@ def _badge_context(db: Database, rows: list[dict], ids: list, ph: str) -> None:
             r["hiring_for"] = "" if re.search(r"save in sales navigator|^more\s*·", hf, re.I) else hf
 
 
-def quality_band(score: int) -> str:
-    return "high" if score >= 50 else "medium" if score >= 20 else "low"
 MAX_EXPORT = 50000
 
 
@@ -243,8 +228,8 @@ def clean_filters(raw: dict) -> dict:
     return f
 
 
-def _where(f: dict):
-    w, p = ["1=1"], []
+def _where(db: Database, f: dict):
+    w, p, pick = ["1=1"], [], []
     if "q" in f:
         pat = _like(f["q"])
         w.append("(LOWER(COALESCE(p.full_name,'')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(p.headline,'')) LIKE ? ESCAPE '\\' "
@@ -273,72 +258,43 @@ def _where(f: dict):
         else:
             w.append("cl.owner_email = ?"); p.append(f["owner"].lower())
     if "quality" in f:
-        w.append({"high": f"{SCORE_SQL} >= 50", "medium": f"({SCORE_SQL} >= 20 AND {SCORE_SQL} < 50)", "low": f"{SCORE_SQL} < 20"}[f["quality"]])
+        pick.append(lambda a: a["quality"] == f["quality"])
     if f.get("dnc") == "exclude":
         w.append("p.do_not_contact = 0")
     elif f.get("dnc") == "only":
         w.append("p.do_not_contact = 1")
     if _truthy(f.get("has_email", "")):
-        w.append(HAS_EMAIL_SQL)
+        pick.append(lambda a: a["email"])
     if _truthy(f.get("has_phone", "")):
-        w.append("(p.phone IS NOT NULL AND p.phone <> '')")
+        pick.append(lambda a: a["phone"])
+    if pick:   # contact rules live in contact_quality only, so ask it who qualifies
+        w.append(f"p.id IN ({CQ.id_list(i for i, x in CQ.load(db).items() if all(ok(x['contact']) for ok in pick))})")
     return " AND ".join(w), p
 
 
 _SELECT = ("SELECT p.id, p.full_name, p.headline, p.title, p.location, p.linkedin_url, p.email, p.phone, p.lead_type, "
            "p.match_confidence, p.do_not_contact, p.first_seen, p.last_seen, c.name AS company_name, c.linkedin_url AS company_url, c.website AS company_website, c.industry AS company_industry, c.size AS company_size, "
-           f"{_STAGE_SQL} AS stage, cl.owner_email AS owner, {SCORE_SQL} AS score, "
+           f"{_STAGE_SQL} AS stage, cl.owner_email AS owner, "
            # an enrichment provider already answered for this lead (found, not found or wrong person)
            "CASE WHEN EXISTS (SELECT 1 FROM enrichment_items ei WHERE ei.person_id = p.id "
            "AND ei.status IN ('matched','not_found','mismatch')) THEN 1 ELSE 0 END AS looked_up "
            f"{_FROM}")
 
 
+def _attach_contact(r: dict, lead: dict) -> None:
+    """Put what contact_quality says about this lead on the row."""
+    a, kind = lead["contact"], lambda c: " (from tool)" if c.get("from_tool") else " (" + c["line_type"] + ")" if c.get("line_type") else ""
+    r.update({k: a[k] for k in ("email_status", "email_kind", "personal_email", "company_phone", "company_website", "valid_email_kind", "score", "quality")})
+    r["email"], r["phone"] = a["email"] or None, a["phone"] or None
+    r["all_emails"] = "; ".join(c["value"] + kind(c) for c in a["emails"])
+    r["all_phones"] = "; ".join(c["value"] + kind(c) for c in a["phones"])
+    r["needs_review"], r["tools"] = "; ".join(a["reasons"]), sorted(lead["tools"])
+
+
 def _attach_tools(db: Database, rows: list[dict]) -> list[dict]:
-    ids = [r["id"] for r in rows]
-    tools: dict[int, list[str]] = {}
-    if ids:
-        ph = ",".join("?" for _ in ids)
-        for s in db.query(f"SELECT DISTINCT person_id, tool FROM lead_sources WHERE person_id IN ({ph})", ids):
-            tools.setdefault(s["person_id"], []).append(s["tool"])
-    # status of the email actually shown in the Email column (a tool's email stays there even when a provider
-    # later finds others, so the primary provider email's status would describe a different address)
-    status: dict[tuple, str] = {}
-    if ids:
-        for c in db.query(f"SELECT person_id, value, verification FROM contact_points WHERE kind='email' AND person_id IN ({ph})", ids):
-            status[(c["person_id"], (c["value"] or "").lower())] = c["verification"]
-    cphone: dict[int, str] = {}
-    if ids:
-        for c in db.query(f"SELECT person_id, value FROM contact_points WHERE kind='company_phone' AND is_primary=1 AND person_id IN ({ph})", ids):
-            cphone[c["person_id"]] = c["value"]
-    # every usable email/phone a provider found (invalid ones left out), best first, labelled
-    allc: dict[int, dict[str, list]] = {}
-    if ids:
-        for c in db.query(f"SELECT person_id, kind, value, line_type, verification, is_primary FROM contact_points "
-                          f"WHERE verification <> 'invalid' AND kind IN ('email','phone') AND person_id IN ({ph}) "
-                          f"ORDER BY person_id, kind, is_primary DESC, id", ids):
-            allc.setdefault(c["person_id"], {"email": [], "phone": []})[c["kind"]].append(c)
-    from backend.enrich import is_personal_email, split_valid_emails   # enrich imports this module
-    work, personal = split_valid_emails([c for a in allc.values() for c in a["email"]])
-    lab = lambda c: c["value"] + (" (" + c["line_type"] + ")" if c.get("line_type") else "")
+    leads = CQ.load(db, [r["id"] for r in rows])
     for r in rows:
-        mine = allc.get(r["id"], {"email": [], "phone": []})
-        r["personal_email"] = next((c["value"] for c in mine["email"] if is_personal_email(c["value"], c.get("line_type"))), "")
-        r["valid_email_kind"] = "work" if r["id"] in work else "personal" if r["id"] in personal else ""
-        emails = [lab(c) for c in mine["email"]]
-        tool_email = (r.get("email") or "").strip().lower()
-        if tool_email and tool_email not in {(c["value"] or "").lower() for c in mine["email"]}:
-            emails.insert(0, tool_email + " (from tool)")   # the tool's own email belongs in the full list too
-        r["all_emails"] = "; ".join(emails)
-        r["all_phones"] = "; ".join(lab(c) for c in mine["phone"])
-        r["company_phone"] = cphone.get(r["id"], "")
-        r["quality"] = quality_band(r.get("score") or 0)
-        r["tools"] = sorted(tools.get(r["id"], []))
-        if not (r.get("email") or "").strip() and mine["email"]:
-            # nothing in the Email field, but a provider found an email that is not invalid (e.g. unverified):
-            # show the best one, so a lead counted as "has email" never shows a blank Email column (display only)
-            r["email"] = mine["email"][0]["value"]
-        r["email_status"] = status.get((r["id"], (r.get("email") or "").strip().lower()), "")
+        _attach_contact(r, leads[r["id"]])
         _display(r)
     _job_locations(db, rows)
     return rows
@@ -352,7 +308,7 @@ _LINK_NAME = ("TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWE
 _NAME_KEY = (f"(CASE WHEN TRIM(COALESCE(p.full_name,'')) <> '' THEN LOWER(TRIM(p.full_name)) "
              f"WHEN COALESCE(p.linkedin_url,'') <> '' THEN {_LINK_NAME} ELSE '' END)")
 _SORT_SQL = {"name": _NAME_KEY, "title": "LOWER(COALESCE(p.title, p.headline, ''))", "company": "LOWER(COALESCE(c.name,''))",
-             "location": "LOWER(COALESCE(p.location,''))", "score": SCORE_SQL, "stage": _STAGE_SQL, "last_seen": "p.last_seen"}
+             "location": "LOWER(COALESCE(p.location,''))", "stage": _STAGE_SQL, "last_seen": "p.last_seen"}
 
 
 def list_leads(db: Database, filters: dict, page: int = 1, page_size: int = 50, sort: str = "last_seen", direction: str = "desc") -> dict:
@@ -362,11 +318,17 @@ def list_leads(db: Database, filters: dict, page: int = 1, page_size: int = 50, 
     if direction not in ("asc", "desc"):
         raise ValueError("invalid sort direction")
     page, page_size = max(1, page), min(max(1, page_size), 200)
-    where, params = _where(f)
+    where, params = _where(db, f)
     total = db.one(f"SELECT COUNT(*) AS n {_FROM} WHERE {where}", params)["n"]
+    if sort == "score":
+        leads = CQ.load(db, [r["id"] for r in db.query(f"SELECT p.id {_FROM} WHERE {where}", params)])
+        sign = -1 if direction == "desc" else 1
+        ids = sorted(leads, key=lambda i: (sign * leads[i]["contact"]["score"], -i))[(page - 1) * page_size:page * page_size]
+        found = {r["id"]: r for r in db.query(f"{_SELECT} WHERE p.id IN ({CQ.id_list(ids)})")}
+        return {"items": _attach_tools(db, [found[i] for i in ids]), "total": total, "page": page, "page_size": page_size}
     order = f"{_SORT_SQL[sort]} {direction.upper()}"
-    if sort == "name":   # leads with no name at all go last in both directions
-        order = f"CASE WHEN {_NAME_KEY} = '' THEN 1 ELSE 0 END, " + order
+    if sort == "name":   # leads without a name of their own (only a profile link, or nothing) go last in both directions
+        order = f"CASE WHEN TRIM(COALESCE(p.full_name,'')) <> '' THEN 0 WHEN {_NAME_KEY} <> '' THEN 1 ELSE 2 END, " + order
     rows = db.query(f"{_SELECT} WHERE {where} ORDER BY {order}, p.id DESC LIMIT ? OFFSET ?",
                     [*params, page_size, (page - 1) * page_size])
     return {"items": _attach_tools(db, rows), "total": total, "page": page, "page_size": page_size}
@@ -401,7 +363,7 @@ def suggest(db: Database, field: str, q: str = "", limit: int = 8) -> list[dict]
 
 
 def lead_ids(db: Database, filters: dict) -> list[int]:
-    where, params = _where(clean_filters(filters))
+    where, params = _where(db, clean_filters(filters))
     return [r["id"] for r in db.query(
         f"SELECT p.id {_FROM} WHERE {where} ORDER BY p.id LIMIT {MAX_EXPORT}", params)]
 
@@ -434,8 +396,11 @@ def get_lead(db: Database, pid: int) -> dict | None:
     row = db.one(f"{_SELECT} WHERE p.id = ?", (pid,))
     if not row:
         return None
-    row["tools"] = sorted({s["tool"] for s in db.query("SELECT tool FROM lead_sources WHERE person_id=?", (pid,))})
+    lead = CQ.load(db, [pid])[pid]
+    _attach_contact(row, lead)
+    hidden = {c["value"] for c in lead["contact"]["hidden_emails"]}
     row["contact_points"] = db.query("SELECT kind, value, provider, provider_grade, line_type, verification, verified_at, is_primary, found_at FROM contact_points WHERE person_id=? ORDER BY kind, is_primary DESC, id", (pid,))
+    row["contact_points"] = [c for c in row["contact_points"] if not (c["kind"] == "email" and c["value"] in hidden)]
     row["sources"] = db.query("SELECT tool, kind, source_key, collected_at, synced_at FROM lead_sources WHERE person_id=? ORDER BY tool", (pid,))
     _job_locations(db, [row])
     return _display(row)
@@ -448,21 +413,9 @@ def export_rows(db: Database, filters: dict | None = None, ids: list[int] | None
         ph = ",".join("?" for _ in ids)
         rows = db.query(f"{_SELECT} WHERE p.id IN ({ph}) ORDER BY p.id", ids)
     else:
-        where, params = _where(clean_filters(filters or {}))
+        where, params = _where(db, clean_filters(filters or {}))
         rows = db.query(f"{_SELECT} WHERE {where} ORDER BY p.last_seen DESC, p.id DESC LIMIT {MAX_EXPORT}", params)
-    # the latest lookup decides, as in the campaign's "Needs review" count: an older doubt that a newer lookup cleared is gone
-    review: dict[int, str] = {}
-    matched: set[int] = set()
-    if rows:
-        ph = ",".join("?" for _ in rows)
-        for i in db.query(f"SELECT person_id, status, match_note FROM enrichment_items WHERE person_id IN ({ph}) ORDER BY id", [r["id"] for r in rows]):
-            review[i["person_id"]] = (i["match_note"] or "") if i["status"] == "matched" else ""
-            (matched.add if i["status"] == "matched" else matched.discard)(i["person_id"])
-    from backend.enrich import contact_doubts   # enrich imports this module
-    for pid, why in contact_doubts(db, sorted(matched)).items():
-        review[pid] = "; ".join(x for x in (review[pid], why) if x)
     for r in _attach_tools(db, rows):
-        r["needs_review"] = review.get(r["id"], "")
         r["tools"] = ", ".join(r["tools"])
         r["do_not_contact_text"] = "YES" if r.get("do_not_contact") else ""
     return rows

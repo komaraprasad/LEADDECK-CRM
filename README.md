@@ -27,6 +27,24 @@ The Excel export has a sheet per tool with that tool's own columns (built from e
 3. **Merge** (`backend/merge.py`) matches people on the normalized LinkedIn URL. A value is never replaced by a blank; the newer non-empty value wins; every source row is kept in `lead_sources`. Matches on name + company only stay within one tool and are marked "low match".
 4. **Enrichment** (`backend/enrich.py`, `backend/providers/rocketreach.py`) looks up selected leads. Existing contact data is never overwritten; every value found is stored with its provider, grade and verification. A wrong-person guard compares names before anything is saved.
 5. **CRM** (`backend/crm.py`) moves leads forward automatically (New → Enriched → Ready to contact) and records every change in the lead's timeline.
+   **Ready** needs a verified email at the lead's own company. A lead with no contact found stays **New**. Candidates TalentPulse rejected are tagged and never become Ready automatically.
+
+## What the numbers mean
+
+Every contact rule and number comes from `backend/contact_quality.py`. Campaign boxes cover the campaign's looked-up leads; Analytics covers all leads.
+
+| Number | Meaning |
+|---|---|
+| Looked up | RocketReach was asked about the lead at least once |
+| Profile matched | The latest lookup found the person's profile, with or without contact details |
+| Has any contact / No contact | There is / is not an email, a direct phone or a company phone |
+| Has email | A usable email of their own, from a tool or RocketReach; invalid ones and other people's are left out |
+| Valid email (verified work email) | RocketReach checked an address that is not personal. One away from the lead's company counts, and is in Needs review |
+| Personal email only | A verified email, but only a personal one such as Gmail |
+| Direct phone (Has phone) / Company phone only | A number of their own / only the employer's number |
+| Wrong person | RocketReach returned somebody else; nothing was saved |
+| Needs review | Another employer, a main email that is personal, a system address or away from the company, a doubtful phone number, or details hidden because they look like another person's |
+| Contact quality | High: a verified email at the company or a verified direct phone (score 50+). Medium: 20-49. Low: under 20 |
 
 ## Project layout
 
@@ -48,6 +66,7 @@ backend/            The Python code
   leads.py          Lead queries, filters, display context
   enrich.py         Enrichment runs, primary-email choice, do-not-contact, erase
   providers/        RocketReach adapter
+  contact_quality.py  Every email, phone and quality rule, and every contact number shown
   crm.py            Pipeline rules, tasks, notes, timeline, board
   analytics.py      Read-only analytics
   exporter.py       CSV / Excel export; importer.py reads a tool's own export file
@@ -125,7 +144,7 @@ On the Sync page, **My RocketReach** lets each user choose how Run enrichment lo
 python -m pytest -q
 ```
 
-The suite runs offline on SQLite. Set `LEADDECK_TEST_PG_URL` to also run it against Postgres (CI does this on every push).
+See `TESTING.md` for what to do when a new data problem turns up. The suite runs offline on SQLite. Set `LEADDECK_TEST_PG_URL` to also run it against Postgres (CI does this on every push).
 
 ## Known limits
 

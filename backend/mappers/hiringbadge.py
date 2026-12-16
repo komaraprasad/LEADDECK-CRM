@@ -27,7 +27,7 @@ def map_payload(payload: object) -> MapResult:
                 "full_name": name, "headline": pick(r, "headline"),
                 "title": pick(r, "title", "current_designation"),
                 "location": pick(r, "location"), "linkedin_url": url,
-                "company_name": company, "company_website": pick(r, "company_website"),
+                "company_name": company,   # its company_website can be a guess from the name, so it is not used (RocketReach gives the real one)
                 "company_industry": pick(r, "company_industry"), "company_size": pick(r, "company_size"),
                 "lead_type": "employer_contact",
             }

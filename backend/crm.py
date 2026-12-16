@@ -2,6 +2,7 @@
 from __future__ import annotations
 import json
 from datetime import date, datetime, timezone
+from backend import contact_quality as CQ
 from backend.db import Database, now_iso
 
 STAGES = ["new", "enriched", "ready", "contacted", "replied", "interested", "meeting", "won", "lost", "not_a_fit"]
@@ -69,22 +70,33 @@ def set_stage(db: Database, pid: int, stage: str, actor: str, reason: str | None
     return True
 
 
+def rejected_ids(db: Database, ids) -> set[int]:
+    """Candidates TalentPulse itself marked as rejected (its newest record decides)."""
+    latest: dict[int, str] = {}
+    for s in db.query(f"SELECT person_id, raw_payload FROM lead_sources WHERE tool='talentpulse' AND kind='person' AND person_id IN ({CQ.id_list(ids)}) ORDER BY collected_at, id"):
+        try:
+            latest[s["person_id"]] = str((json.loads(s["raw_payload"] or "{}") or {}).get("qualification_status") or "")
+        except (ValueError, AttributeError):
+            continue
+    return {i for i, v in latest.items() if v.strip().lower().startswith("reject")}
+
+
 def refresh_readiness(db: Database, pid: int) -> str:
-    """Automatic, forward-only moves up to Ready; the one safety demotion is Ready -> Enriched."""
+    """Automatic, forward-only moves up to Ready; the one safety demotion is Ready -> Enriched.
+      Ready     a verified email at the lead's company, not do-not-contact, not a wrong person, not rejected in TalentPulse
+      Enriched  enrichment found some usable contact, but not that
+      New       enrichment found no contact: the same whether the profile was matched or not found"""
     cur = get_crm(db, pid)
-    person = _person(db, pid)
-    has_valid = bool(db.one("SELECT 1 AS x FROM contact_points WHERE person_id=? AND kind='email' AND verification='valid'", (pid,)))
-    last = db.one("SELECT status FROM enrichment_items WHERE person_id=? ORDER BY id DESC LIMIT 1", (pid,))
-    wrong_person = bool(last and last["status"] == "mismatch")
-    ready = has_valid and not person["do_not_contact"] and not wrong_person
+    person, lead = _person(db, pid), CQ.load(db, [pid])[pid]
+    a, rejected = lead["contact"], bool(rejected_ids(db, [pid]))
+    ready = a["ready"] and not rejected
     if cur["stage"] == "ready" and not ready:
         db.update("crm_leads", cur["id"], {"stage": "enriched", "stage_changed_at": now_iso()})
-        why = "do not contact" if person["do_not_contact"] else "no valid email" if not has_valid else "wrong person"
+        why = "do not contact" if person["do_not_contact"] else "rejected in TalentPulse" if rejected else "no verified work email" if not a["verified_work_email"] else "wrong person"
         _event(db, pid, "stage_change", {"from": "ready", "to": "enriched", "auto": True, "reason": why}, "system")
         return "enriched"
     if cur["stage"] in ("new", "enriched"):
-        enriched = bool(db.one("SELECT 1 AS x FROM contact_points WHERE person_id=?", (pid,))) or \
-            bool(db.one("SELECT 1 AS x FROM enrichment_items WHERE person_id=? AND status='matched'", (pid,)))
+        enriched = any(not c.get("from_tool") for c in a["emails"] + a["phones"]) or bool(a["company_phone"])
         target = "ready" if ready else "enriched" if enriched else None
         if target:
             set_stage(db, pid, target, "system", only_forward=True)
@@ -257,9 +269,7 @@ def board(db: Database, campaign_id: int | None = None, owner: str | None = None
         total = db.one(f"SELECT COUNT(*) AS n {base} AND c.stage=?", p + [st])["n"]
         items = db.query(
             "SELECT p.id AS person_id, p.full_name, p.linkedin_url, p.title, p.do_not_contact, co.name AS company_name, p.email, p.lead_type, c.owner_email, c.next_action_at, c.stage_changed_at, "
-            "(CASE WHEN COALESCE(p.phone,'') <> '' OR EXISTS (SELECT 1 FROM contact_points x WHERE x.person_id = p.id AND x.kind='phone') THEN 1 ELSE 0 END) AS has_phone, "
             "(SELECT ei.status FROM enrichment_items ei WHERE ei.person_id = p.id ORDER BY ei.id DESC LIMIT 1) AS enrich_status, "
-            "(SELECT cp.verification FROM contact_points cp WHERE cp.person_id = p.id AND cp.kind='email' AND cp.is_primary=1 LIMIT 1) AS email_status, "
             "(SELECT COUNT(*) FROM tasks t WHERE t.person_id = p.id AND t.done_at IS NULL) AS open_tasks, "
             "(SELECT MAX(e.created_at) FROM lead_events e WHERE e.person_id = p.id) AS last_activity "
             f"{base} AND c.stage=? ORDER BY c.stage_changed_at DESC, p.id DESC LIMIT {int(per_stage)}", p + [st])
@@ -269,14 +279,13 @@ def board(db: Database, campaign_id: int | None = None, owner: str | None = None
         cols[st] = {"label": LABELS[st], "count": total, "items": items, "stale_after_days": STALE_DAYS.get(st),
                     "stale": sum(1 for it in items if it["stale"])}
     ids = [it["person_id"] for c in cols.values() for it in c["items"]]
-    tools: dict = {}
-    for i in range(0, len(ids), 400):
-        chunk = ids[i:i + 400]
-        for r in db.query(f"SELECT DISTINCT person_id, tool FROM lead_sources WHERE person_id IN ({','.join('?' * len(chunk))})", tuple(chunk)):
-            tools.setdefault(r["person_id"], []).append(r["tool"])
+    leads, rejected = CQ.load(db, ids), rejected_ids(db, ids)
     for c in cols.values():
         for it in c["items"]:
-            it["tools"] = sorted(tools.get(it["person_id"], []))
+            lead = leads[it["person_id"]]
+            a = lead["contact"]
+            it.update(tools=sorted(lead["tools"]), email=a["email"] or None, email_status=a["email_status"] or None, email_kind=a["email_kind"],
+                      has_phone=int(bool(a["phone"])), rejected=it["person_id"] in rejected)
     month = datetime.now(timezone.utc).strftime("%Y-%m")
     won = 0
     for e in db.query(f"SELECT DISTINCT e.person_id, e.detail FROM lead_events e JOIN crm_leads c ON c.person_id = e.person_id JOIN people p ON p.id = c.person_id "

@@ -1,13 +1,12 @@
 """Enrichment orchestration: eligibility, estimate, capped run, contact points, ledger, compliance."""
 from __future__ import annotations
-import re
+from backend import contact_quality as CQ
 from backend.db import Database, now_iso
 from backend.leads import campaign_person_ids
 from backend.normalize import normalize_name
 from backend.providers.base import Provider, ProviderError, ProviderResult
 
-_RANK = {"valid": 3, "unknown": 2, "unverified": 1, "invalid": 0}
-_GRADE = {"A": 5, "A-": 4, "B": 3, "C": 2, "D": 1, "F": 0}
+_RANK = {"valid": 3, "unknown": 2, "unverified": 1, "invalid": 0}   # a stored check is only ever replaced by a stronger one
 
 
 def _tokens(s: str | None) -> set[str]:
@@ -68,161 +67,40 @@ def estimate(db: Database, cid: int, provider: Provider, lead_cap: int | None = 
             "eligible": len(e["people"]), "would_look_up": n, "estimated_credits": provider.estimate(n), "skipped": e["skipped"]}
 
 
-# Free/personal mailbox domains. On a tie, a work address beats these (B2B outreach should go to the work inbox).
-PERSONAL_EMAIL_DOMAINS = frozenset({
-    "gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.in", "yahoo.in", "ymail.com", "rocketmail.com",
-    "outlook.com", "hotmail.com", "live.com", "msn.com", "hotmail.co.in", "live.in", "outlook.in",
-    "icloud.com", "me.com", "mac.com", "aol.com", "proton.me", "protonmail.com", "pm.me",
-    "rediffmail.com", "zoho.com", "zohomail.com", "zohomail.in", "gmx.com", "gmx.net", "mail.com",
-    "yandex.com", "yandex.ru", "tutanota.com", "fastmail.com", "hey.com",
-})
-
-
-def _domain(value: str | None) -> str:
-    """'https://www.Acme.com/x' or 'a@Acme.com' -> 'acme.com'."""
-    v = (value or "").strip().lower()
-    if "@" in v:
-        v = v.rsplit("@", 1)[1]
-    v = v.split("://", 1)[-1].split("/", 1)[0].split(":", 1)[0]
-    return v[4:] if v.startswith("www.") else v
-
-
-def is_personal_email(value: str | None, label: str | None = None) -> bool:
-    """A personal mailbox: on a personal domain, or labelled personal by the provider."""
-    return _domain(value) in PERSONAL_EMAIL_DOMAINS or (label or "").lower() == "personal"
-
-
-def split_valid_emails(points: list[dict]) -> tuple[set[int], set[int]]:
-    """(people with a valid work email, people whose only valid email is personal) from contact_points rows.
-    The one definition behind "Valid email" and "Personal email only" on campaigns, Analytics and exports."""
-    work, personal = set(), set()
-    for c in points:
-        if c["kind"] == "email" and c["verification"] == "valid":
-            (personal if is_personal_email(c["value"], c["line_type"]) else work).add(c["person_id"])
-    return work, personal - work
-
-
-def _email_pref(value: str | None, company_domain: str, label: str | None = None) -> int:
-    """2 = on the lead's company domain (or a subdomain), 1 = other work domain, 0 = personal mailbox
-    (a personal domain, or one the provider itself labelled personal)."""
-    d = _domain(value)
-    if company_domain and (d == company_domain or d.endswith("." + company_domain)):
-        return 2
-    return 0 if is_personal_email(value, label) else 1
-
-
-# Words that say nothing about which company it is, so they never prove that a domain belongs to it.
-_GENERIC_WORDS = frozenset("the and of for inc llc llp ltd limited pvt private gmbh corp corporation company group holdings plc global "
-                           "international india technologies technology tech solutions solution services service systems software consulting".split())
-
-
-def _domain_fits(domain: str, company_domain: str, company_name: str | None) -> bool:
-    """Could this email domain be the company's? Same site, or a domain that resembles the name (drimco.net for DRIMCO GmbH,
-    tcs.com for Tata Consultancy Services). Deliberately generous: only a clearly different domain should be flagged."""
-    if company_domain and (domain == company_domain or domain.endswith("." + company_domain) or company_domain.endswith("." + domain)):
-        return True
-    labels = lambda d: [re.sub(r"[^a-z0-9]", "", x) for x in d.split(".")[:-1] if x not in ("co", "com", "org", "net", "ac", "edu", "gov", "mail", "www")]
-    mine = labels(domain)
-    if set(mine) & {x for x in labels(company_domain) if len(x) > 2}:
-        return True
-    words = re.findall(r"[a-z0-9]+", normalize_name(company_name))
-    if not words:
-        return True  # nothing to compare with: cannot say it is wrong
-    key = [w for w in words if w not in _GENERIC_WORDS] or words
-    initials = {"".join(w[0] for w in ws) for ws in (words, key) if len(ws) > 1}
-    whole = "".join(words)
-    return any((len(x) > 2 and x in whole) or any(len(w) > 2 and w in x for w in key) or "".join(key) in x
-               or any(x == i or (len(i) > 2 and x.startswith(i)) for i in initials) for x in mine)
-
-
-# First part of an email host that belongs to a job board or mailing system, not to a person's mailbox.
-SYSTEM_EMAIL_LABELS = frozenset("greenhouse lever workable ashby smartrecruiters jobs careers mail email noreply notify bounce mg em".split())
-_SECOND_LEVEL = ("co", "com", "org", "net", "ac", "edu", "gov")   # example.co.in is a company's own domain, not a subdomain
-
-
-def is_system_email_host(domain: str) -> bool:
-    """greenhouse.acme.com -> True. Only in front of a company's domain: lever.co and jobs.co.in are domains themselves."""
-    first, *rest = domain.split(".")
-    return first in SYSTEM_EMAIL_LABELS and len(rest) >= 2 and not (len(rest) == 2 and rest[0] in _SECOND_LEVEL)
-
-
-def phone_looks_valid(value: str | None) -> bool:
-    """Could this number be dialled? Checks length and structure only, not whether it is in use.
-    India (+91): 10 digits (a mobile, or area code + number), or a 1800/1860 toll-free number. Others: 8-15 digits (E.164)."""
-    number = re.split(r"(?i)\s*(?:ext|x|#)", value or "", maxsplit=1)[0].strip()
-    digits = re.sub(r"\D", "", number)
-    if not (number.startswith("+91") or number.startswith("0091")):
-        return 8 <= len(digits) <= 15
-    national = digits[4:] if number.startswith("00") else digits[2:]
-    if national.startswith("0"):
-        national = national[1:]   # the 0 dialled inside India: "+91 (0)80 ..."
-    if national.startswith(("1800", "1860")):
-        return len(national) in (10, 11)
-    return len(national) == 10 and national[0] != "0"
-
-
-def contact_doubts(db: Database, ids: list[int]) -> dict[int, str]:
-    """{person_id: why} for leads whose main email or phone (the ones shown and exported) should be checked before use:
-    an email away from the company's domain or on a system address, a phone number that cannot be right.
-    A personal mailbox is normal for a candidate, so it is mentioned only for other leads."""
-    if not ids:
-        return {}
-    ph = ",".join("?" for _ in ids)
-    found: dict[int, str] = {}
-    office: dict[int, str] = {}
-    for c in db.query(f"SELECT person_id, kind, value, is_primary FROM contact_points WHERE kind IN ('email','company_phone') AND verification <> 'invalid' "
-                      f"AND person_id IN ({ph}) ORDER BY person_id, is_primary DESC, id", ids):
-        if c["kind"] == "email":
-            found.setdefault(c["person_id"], c["value"])
-        elif c["is_primary"]:
-            office[c["person_id"]] = c["value"]
-    out = {}
-    for p in db.query("SELECT p.id, p.email, p.phone, p.lead_type, c.name, c.domain, c.website FROM people p LEFT JOIN companies c ON c.id = p.company_id "
-                      f"WHERE p.id IN ({ph})", ids):
-        why = []
-        email = (p["email"] or "").strip() or found.get(p["id"], "")
-        d = _domain(email) if "@" in email else ""
-        if d and not _domain_fits(d, _domain(p["domain"] or p["website"]), p["name"]):
-            if d not in PERSONAL_EMAIL_DOMAINS:
-                why.append(f"main email is at {d}, which does not look like {str(p['name']).strip()[:80]}: check before using")
-            elif p["lead_type"] != "candidate":
-                why.append(f"main email is a personal address ({d})")
-        if is_system_email_host(d):
-            why.append(f"email subdomain looks like a job-board or system address ({d})")
-        for label, number in (("phone", (p["phone"] or "").strip()), ("company phone", office.get(p["id"], ""))):
-            if number and not phone_looks_valid(number):
-                why.append(f"{label} number looks invalid ({number}): check before calling")
-        if why:
-            out[p["id"]] = "; ".join(why)
-    return out
-
-
-def _best_first(cps: list[dict], company_domain: str = "") -> list[dict]:
-    return sorted(cps, key=lambda c: (_RANK.get(c["verification"], 0), _GRADE.get((c.get("provider_grade") or "").upper(), -1),
-                                      _email_pref(c["value"], company_domain, c.get("line_type")) if c.get("kind") == "email" else 0), reverse=True)
-
-
-def _company_domain(db: Database, pid: int) -> str:
-    c = db.one("SELECT c.domain, c.website FROM people p LEFT JOIN companies c ON c.id = p.company_id WHERE p.id=?", (pid,))
-    return _domain((c or {}).get("domain") or (c or {}).get("website"))
-
-
-def _pick_primary(db: Database, pid: int, kind: str, company_domain: str) -> None:
+def _pick_primary(db: Database, pid: int, kind: str) -> None:
     """Mark the best contact point primary and fill the person's field. The person's email is replaced only when blank
     or when it was the previous enrichment primary (i.e. we set it); an email from a tool or a user is never overwritten."""
     old = db.one("SELECT value FROM contact_points WHERE person_id=? AND kind=? AND is_primary=1", (pid, kind))
-    cps = _best_first(db.query("SELECT * FROM contact_points WHERE person_id=? AND kind=?", (pid, kind)), company_domain)
+    cps = db.query("SELECT * FROM contact_points WHERE person_id=? AND kind=? ORDER BY id", (pid, kind))
+    if kind == "email":
+        who = CQ.load(db, [pid])[pid]
+        best = CQ.choose_primary_email(cps, who["company_name"], who["company_website"], who["full_name"])
+    else:
+        best = CQ.choose_primary_phone(cps)
     db.execute("UPDATE contact_points SET is_primary=0 WHERE person_id=? AND kind=?", (pid, kind))
-    if not cps or cps[0]["verification"] == "invalid":
+    if not best:
         return
-    db.update("contact_points", cps[0]["id"], {"is_primary": 1})
+    db.update("contact_points", best["id"], {"is_primary": 1})
     cur = db.one("SELECT email, phone FROM people WHERE id=?", (pid,))
-    if kind == "email" and cps[0]["verification"] == "valid":
+    if kind == "email":
         ours = old is not None and cur["email"] == old["value"]
-        if not cur["email"] or (ours and cur["email"] != cps[0]["value"]):
-            db.update("people", pid, {"email": cps[0]["value"]})
+        if (not cur["email"] and best["verification"] == "valid") or (ours and cur["email"] != best["value"]):
+            db.update("people", pid, {"email": best["value"]})
     if kind == "phone" and not cur["phone"]:
-        db.update("people", pid, {"phone": cps[0]["value"]})
+        db.update("people", pid, {"phone": best["value"]})
+
+
+def _store_website(db: Database, pid: int, res: ProviderResult) -> None:
+    """Keep the employer's own domain, as the provider reports it. Only for the same employer, and only when ours is
+    blank or came from Hiring Badge Finder, which may have guessed it from the company's name."""
+    domain = CQ.domain_of(getattr(res, "matched_domain", None))
+    c = db.one("SELECT c.id, c.name, c.website, c.domain FROM people p JOIN companies c ON c.id = p.company_id WHERE p.id=?", (pid,))
+    if not c or "." not in domain or domain in CQ.PERSONAL_EMAIL_DOMAINS or not _tokens(c["name"]) & _tokens(res.matched_employer):
+        return
+    now = CQ.domain_of(c["website"] or c["domain"])
+    guessed = now and db.one("SELECT 1 AS x FROM lead_sources WHERE person_id=? AND tool='hiringbadge'", (pid,))
+    if not now or (guessed and not CQ.same_site(now, domain)):
+        db.update("companies", c["id"], {"website": domain, "domain": domain})
 
 
 def _store(db: Database, person: dict, provider: Provider, res: ProviderResult) -> None:
@@ -251,9 +129,9 @@ def _store(db: Database, person: dict, provider: Provider, res: ProviderResult) 
                     db.update("contact_points", row["id"], {"verification": v.verification, "provider_grade": v.grade, "verified_at": ts})
                 if getattr(v, "line_type", None) and not row.get("line_type"):
                     db.update("contact_points", row["id"], {"line_type": v.line_type})
-    dom = _company_domain(db, person["id"])
+    _store_website(db, person["id"], res)
     for kind in ("email", "phone", "company_phone"):
-        _pick_primary(db, person["id"], kind, dom)
+        _pick_primary(db, person["id"], kind)
 
 
 def run_enrichment(db: Database, provider: Provider, cid: int, credit_cap: int, lead_cap: int, user: str = "",
@@ -421,50 +299,18 @@ def erase_person(db: Database, pid: int) -> None:
 
 
 # --------------------------------------------------------------------- stats
-def campaign_stats(db: Database, cid: int, provider_name: str | None = None) -> dict:
-    """Measured results for one campaign: what the provider found, and what it cost per useful contact."""
+def campaign_stats(db: Database, cid: int) -> dict:
+    """The campaign's result boxes: contact_quality.summarize() over its looked-up leads, plus what the lookups cost."""
     ids = campaign_person_ids(db, cid)
-    out = {"campaign_leads": len(ids), "looked_up": 0, "matched": 0, "not_found": 0, "errors": 0, "wrong_person": 0, "needs_review": 0, "credits_used": 0,
-           "with_valid_email": 0, "personal_email_only": 0, "with_direct_phone": 0, "company_phone_only": 0, "no_phone_at_all": 0,
-           "credits_per_valid_email": None, "match_rate": None, "valid_email_rate": None, "direct_phone_rate": None}
-    if not ids:
-        return out
-    ph = ",".join("?" for _ in ids)
-    q = f"SELECT person_id, status, credits_used, match_note FROM enrichment_items WHERE person_id IN ({ph})"
-    params = list(ids)
-    if provider_name:
-        q, params = q + " AND provider=?", params + [provider_name]
-    latest: dict[int, dict] = {}
-    for r in db.query(q + " ORDER BY id", params):  # last lookup per person decides status; credits add up
-        prev = latest.get(r["person_id"], {"credits": 0})
-        latest[r["person_id"]] = {"status": r["status"], "credits": prev["credits"] + (r["credits_used"] or 0), "review": bool(r["match_note"]) and r["status"] == "matched"}
-    out["looked_up"] = len(latest)
-    out["credits_used"] = sum(v["credits"] for v in latest.values())
-    for v in latest.values():
-        key = {"matched": "matched", "not_found": "not_found", "mismatch": "wrong_person"}.get(v["status"], "errors")
-        out[key] += 1
-    looked = list(latest)
-    doubts = contact_doubts(db, [pid for pid, v in latest.items() if v["status"] == "matched"])
-    out["needs_review"] = sum(1 for pid, v in latest.items() if v["review"] or pid in doubts)   # the same leads as the export's Needs Review
-    if not looked:   # leads, but none looked up yet: all zeros ("IN ()" is not valid SQL)
-        return out
-    lph = ",".join("?" for _ in looked)
-    kinds: dict[int, set] = {}
-    points = db.query(f"SELECT person_id, kind, value, line_type, verification FROM contact_points WHERE person_id IN ({lph})", looked)
-    for c in points:
-        kinds.setdefault(c["person_id"], set()).add(c["kind"])
-    work, personal = split_valid_emails(points)
-    out["with_valid_email"], out["personal_email_only"] = len(work), len(personal)
-    for pid in looked:
-        k = kinds.get(pid, set())
-        out["with_direct_phone"] += "phone" in k
-        out["company_phone_only"] += ("company_phone" in k and "phone" not in k)
-        out["no_phone_at_all"] += not ({"phone", "company_phone"} & k)
-    n = out["looked_up"]
-    if n:
-        out["match_rate"] = round(out["matched"] / n, 3)
-        out["valid_email_rate"] = round(out["with_valid_email"] / n, 3)
-        out["direct_phone_rate"] = round(out["with_direct_phone"] / n, 3)
-    if out["with_valid_email"]:
-        out["credits_per_valid_email"] = round(out["credits_used"] / out["with_valid_email"], 2)
-    return out
+    looked = [x for x in CQ.load(db, ids).values() if x["lookup_status"]]
+    t, n = CQ.summarize(looked), len(looked)
+    credits = db.one(f"SELECT COALESCE(SUM(credits_used),0) AS n FROM enrichment_items WHERE person_id IN ({CQ.id_list(ids)})")["n"]
+    rate = lambda k: round(t[k] / n, 3) if n else None
+    return {"campaign_leads": len(ids), "looked_up": n, "matched": t["profile_matched"], "not_found": t["not_found"], "errors": t["errors"],
+            "wrong_person": t["wrong_person"], "needs_review": t["needs_review"], "credits_used": int(credits),
+            "with_valid_email": t["work_email_valid"], "personal_email_only": t["personal_email_only"], "with_direct_phone": t["direct_phone"],
+            "company_phone_only": t["company_phone_only"], "no_phone_at_all": t["no_phone"], "no_contact": t["no_contact"],
+            "has_any_contact": t["has_any_contact"], "has_email": t["has_email"],
+            "credits_per_valid_email": round(credits / t["work_email_valid"], 2) if t["work_email_valid"] else None,
+            "match_rate": rate("profile_matched"), "any_contact_rate": rate("has_any_contact"),
+            "valid_email_rate": rate("work_email_valid"), "direct_phone_rate": rate("direct_phone")}

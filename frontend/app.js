@@ -16,7 +16,7 @@ const LD = (() => {
     const o = { method: opts.method || 'GET', headers: { 'X-CSRF-Token': csrf }, ...opts };
     if (opts.json !== undefined) { o.body = JSON.stringify(opts.json); o.headers['Content-Type'] = 'application/json'; }
     const r = await fetch(path, o);
-    if (r.status === 401 && !path.includes('/auth/')) { location.href = '/login'; throw new Error('login required'); }
+    if (r.status === 401) { location.href = '/login?expired=1'; throw new Error('Your session has ended. Please sign in again.'); }
     let data = null; try { data = await r.json(); } catch (e) {}
     if (!r.ok) throw new Error((data && data.error) || ('HTTP ' + r.status));
     return data;
@@ -380,7 +380,7 @@ const LD = (() => {
       el('button', { class: 'ghost', onclick: clearSel, 'aria-label': 'Clear selection' }, 'Clear'));
     const updSel = () => { const n = st.selected.size; selCount.textContent = n ? n + ' selected' : ''; barCount.textContent = String(n); bulkBar.hidden = !n; };
     const phoneCell = r => r.phone ? r.phone : (r.company_phone ? el('span', { class: 'mut', title: 'Company switchboard, not a direct line' }, 'company: ' + r.company_phone) : '');
-    const qualityTag = r => !r.score ? notEnriched(r) : el('span', { class: 'qcell', title: 'Contact score ' + r.score + '/100 — verified email 50, other email 20, direct phone 35, company phone 10, found by 2+ tools 15' }, ringFor(r.score), QUALITY_LABEL[r.quality]);
+    const qualityTag = r => !r.score ? notEnriched(r) : el('span', { class: 'qcell', title: 'Contact score ' + r.score + '/100 — verified work email 50, any other email 20, direct phone 35, company phone 10, found by 2+ tools 15. High needs a verified work email or a verified direct phone.' }, ringFor(r.score), QUALITY_LABEL[r.quality]);
 
     async function load() {
       const my = ++st.seq;
@@ -534,7 +534,8 @@ const LD = (() => {
           const e = await api('/api/campaigns/' + id + '/enrich/estimate', { method: 'POST', json: { lead_cap: +leadCap.value } });
           const sk = Object.entries(e.skipped).filter(([, n]) => n).map(([k, n]) => n + ' ' + k.replace(/_/g, ' ')).join(', ') || 'none';
           const lookups = Math.min(e.would_look_up, +leadCap.value || e.would_look_up);
-          msg(out, `Would look up ${e.would_look_up} of ${e.campaign_leads} leads. ` + (cfg.extension ? 'No Person Exports: your browser extension looks them up with your RocketReach login.' : cfg.unlimited ? 'Each person RocketReach finds uses one of your Person Exports.' : `Estimated cost: ${e.estimated_credits} credits (hard cap ${creditCap.value}).`) + ` Skipped: ${sk}.` + (e.configured ? '' : cfg.extension ? ' Set up the LeadDeck extension first (Sync page → My RocketReach).' : ' RocketReach is not connected yet.'), e.configured);
+          const before = e.skipped.already_enriched + e.skipped.has_verified_email;
+          msg(out, `${e.would_look_up} new lead${e.would_look_up === 1 ? '' : 's'} in this run${before ? ` (${before === e.campaign_leads - e.would_look_up ? 'the other ' : ''}${before} ${before === 1 ? 'was' : 'were'} already looked up)` : ''}, of ${e.campaign_leads} in the campaign. ` + (cfg.extension ? 'No Person Exports: your browser extension looks them up with your RocketReach login.' : cfg.unlimited ? 'Each person RocketReach finds uses one of your Person Exports.' : `Estimated cost: ${e.estimated_credits} credits (hard cap ${creditCap.value}).`) + ` Skipped: ${sk}.` + (e.configured ? '' : cfg.extension ? ' Set up the LeadDeck extension first (Sync page → My RocketReach).' : ' RocketReach is not connected yet.'), e.configured);
           preview = { ok: e.configured && lookups > 0, why: !e.configured ? (cfg.extension ? 'Set up the LeadDeck extension first.' : 'Connect RocketReach first.') : !lookups ? 'No one in this campaign needs a lookup.' : '' }; runGate();
         } catch (er) { msg(out, er.message); }
       }) }, cfg.unlimited ? 'Preview' : 'Estimate cost');
@@ -578,11 +579,11 @@ const LD = (() => {
       stats = await api('/api/campaigns/' + id + '/enrich/stats');
       const pct = v => v == null ? 'n/a' : Math.round(v * 100) + '%';
       if (stats.looked_up) enrichCard.append(el('div', { class: 'grid', style: 'margin-top:12px' }, ...[
-        ['Looked up', stats.looked_up], ['Found anything', pct(stats.match_rate)], ['Valid email', stats.with_valid_email + ' (' + pct(stats.valid_email_rate) + ')'], ['Personal email only', stats.personal_email_only],
+        ['Looked up', stats.looked_up], ['Profile matched', stats.matched + ' (' + pct(stats.match_rate) + ')'], ['Has any contact', stats.has_any_contact + ' (' + pct(stats.any_contact_rate) + ')'], ['Valid email', stats.with_valid_email + ' (' + pct(stats.valid_email_rate) + ')'], ['Personal email only', stats.personal_email_only],
         ['Direct phone', stats.with_direct_phone + ' (' + pct(stats.direct_phone_rate) + ')'], ['Company phone only', stats.company_phone_only], ['No phone at all', stats.no_phone_at_all],
         ['Wrong person (not saved)', stats.wrong_person], ['Needs review', stats.needs_review], ['Credits used', stats.credits_used], ['Credits per valid email', stats.credits_per_valid_email == null ? 'n/a' : stats.credits_per_valid_email]]
         .map(([l, v]) => el('div', { class: 'card' }, el('div', { class: 'stat' }, v), el('div', { class: 'mut' }, l)))),
-        el('div', { class: 'mut', style: 'margin-top:10px' }, 'Totals cover all leads in this campaign, including ones looked up earlier. "Valid email" counts work emails only.'),
+        el('div', { class: 'mut', style: 'margin-top:10px' }, 'Totals cover all leads in this campaign, including ones looked up earlier. "Profile matched" means RocketReach knows the person; "Has any contact" means there is an email or a phone. "Valid email" counts work emails only.'),
         el('div', { class: 'mut' }, '"Valid" is the provider\'s own check, not an independent test. Credits are counted by LeadDeck; compare with your provider dashboard.'));
       await loadRuns();
     }
@@ -850,8 +851,9 @@ const LD = (() => {
           it.lead_type && it.lead_type !== 'unknown' ? el('span', { class: 'mut lt' }, it.lead_type === 'candidate' ? 'Candidate' : 'Employer') : null,
           el('span', { class: 'ci' + (hasEmail ? ' on' + (it.email_status === 'valid' ? ' ok' : '') : ''), title: hasEmail ? 'Email' + (it.email_status ? ' · ' + it.email_status : '') : 'No email' }, '✉'),
           el('span', { class: 'ci' + (it.has_phone ? ' on' : ''), title: it.has_phone ? 'Has phone' : 'No phone' }, '☎'), acts),
-        el('div', { class: 'lmeta' }, contact, it.email_status === 'valid' ? el('span', { class: 'tag cand' }, 'email verified') : it.email_status === 'invalid' ? el('span', { class: 'tag bad' }, 'email invalid') : null,
+        el('div', { class: 'lmeta' }, contact, it.email_status === 'valid' ? el('span', { class: 'tag cand' }, it.email_kind === 'personal' ? 'personal email' : 'email verified') : it.email_status === 'invalid' ? el('span', { class: 'tag bad' }, 'email invalid') : null,
           it.stale ? el('span', { class: 'tag bad', title: 'No activity for ' + it.idle_days + ' days (flagged after ' + col.stale_after_days + ')' }, '⏱ ' + it.idle_days + 'd idle') : null,
+          it.rejected ? el('span', { class: 'tag bad', title: 'TalentPulse marked this candidate as rejected' }, 'rejected') : null,
           it.do_not_contact ? el('span', { class: 'tag bad' }, 'do not contact') : null, it.open_tasks ? el('span', { class: 'tag' }, it.open_tasks + ' task' + (it.open_tasks > 1 ? 's' : '')) : null,
           it.next_action_at ? el('span', { class: 'tag ' + (it.next_action_at.slice(0, 10) < today ? 'bad' : '') }, fmtDue(it.next_action_at, today)) : null, initials(it.owner_email)));
       c.addEventListener('click', () => openDrawer(it.person_id, load));
@@ -874,7 +876,7 @@ const LD = (() => {
       const S = d.summary || {}, total = d.stages.reduce((n, k) => n + d.columns[k].count, 0);
       const nStale = Object.values(d.columns).reduce((n, c) => n + (c.stale || 0), 0);
       const tile = (l, v, s, tone) => el('div', { class: 'cst' + (tone ? ' ' + tone : '') }, el('div', { class: 'kl' }, l), el('div', { class: 'kv' }, nf(v)), el('div', { class: 'ks' }, s));
-      stats.replaceChildren(tile('Open leads', S.open, 'in the pipeline now'), tile('Ready to contact', S.ready, 'verified email, not contacted', S.ready ? 'go' : ''),
+      stats.replaceChildren(tile('Open leads', S.open, 'in the pipeline now'), tile('Ready to contact', S.ready, 'verified work email, not contacted', S.ready ? 'go' : ''),
         tile('In conversation', S.in_conversation, 'replied · interested · meeting'), tile('Won this month', S.won_this_month, nf(S.closed) + ' closed in total'),
         tile('Needs attention', nStale, nStale ? 'idle too long, see red clocks' : 'nothing idle', nStale ? 'warn' : ''));
       stats.hidden = !total && !filtered();
@@ -903,7 +905,7 @@ const LD = (() => {
       boardBox.replaceChildren(...cols, closed);
       if (first) { first = false; boardBox.classList.add('deal'); [...boardBox.querySelectorAll('.lcard')].forEach((c, i) => c.style.setProperty('--i', Math.min(i, 14))); setTimeout(() => boardBox.classList.remove('deal'), 1800); }
       if (landed) { boardBox.querySelector('[data-pid="' + landed + '"]')?.classList.add('landed'); landed = null; }
-      info.textContent = total + ' lead' + (total === 1 ? '' : 's') + (nStale ? ' · ' + nStale + ' idle' : '');
+      info.textContent = staleOnly.checked ? nStale + ' idle lead' + (nStale === 1 ? '' : 's') + ' of ' + total : total + ' lead' + (total === 1 ? '' : 's') + (nStale ? ' · ' + nStale + ' idle' : '');
     }
     for (const c of [camp, owner, tool, staleOnly]) c.addEventListener('change', load);
     let qTimer = null; q.addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTimeout(load, 350); });
@@ -1095,7 +1097,7 @@ const LD = (() => {
             C.stale ? el('div', { class: 'msg warn', style: 'margin-top:14px' }, nf(C.stale) + (C.stale === 1 ? ' lead has' : ' leads have') + ' had no activity for too long. ', el('a', { class: 'lnk', href: '/pipeline' }, 'Open the CRM board')) : null),
           el('div', { class: 'card' }, el('h2', {}, 'Contact quality'), el('div', { class: 'mut', style: 'margin:-6px 0 14px' }, 'How reachable your leads are. It does not measure fit.'), qt ? seg : el('div', { class: 'empty' }, 'No leads yet.'),
             el('div', { class: 'leg' }, ...qs.map(([k, l, n]) => el('div', {}, el('i', { class: 'sw q-' + k }), el('span', {}, l), el('b', {}, nf(n)), el('span', { class: 'mut' }, qt ? pc(Math.round(1000 * n / qt) / 10) : '')))),
-            el('div', { class: 'mut', style: 'margin-top:12px;font-size:13px' }, 'High: score 50+ (a verified email). Medium: 20–49. Low: under 20.'))),
+            el('div', { class: 'mut', style: 'margin-top:12px;font-size:13px' }, 'High: a verified work email or a verified direct phone (score 50+). Medium: 20–49. Low: under 20.'))),
         sec('Sources', 'What each tool has brought in'),
         toolCards(d.tools || []),
         el('div', { class: 'card' }, el('h2', {}, 'Compare the four tools'), sourcesTable(d.sources)),
@@ -1126,6 +1128,7 @@ const LD = (() => {
       catch (e) { msg(box, e.message); goBtn.classList.remove('busy'); }
     };
     goBtn.addEventListener('click', go);
+    if (new URLSearchParams(location.search).has('expired')) msg(box, 'Please sign in to continue. Your session may have ended.');
     for (const i of [em, pw]) i.addEventListener('keydown', e => e.key === 'Enter' && go());
     const show = el('button', { type: 'button', class: 'ghost', 'aria-label': 'Show password', onclick: () => { const t = pw.type === 'password'; pw.type = t ? 'text' : 'password'; show.textContent = t ? 'Hide' : 'Show'; show.setAttribute('aria-label', t ? 'Hide password' : 'Show password'); } }, 'Show');
     const sample = (name, role, stage, score) => el('div', { class: 'dc' }, el('div', { class: 'r1' }, avatarFor(name), el('div', {}, el('b', {}, name), el('small', {}, role)), el('span', { style: 'margin-left:auto' }, ringFor(score))), el('div', { class: 'r2' }, stagePill(stage), el('span', { class: 'tag cand' }, 'email verified')));

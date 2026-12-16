@@ -6,6 +6,7 @@ import secrets
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from functools import wraps
 from pathlib import Path
@@ -34,16 +35,20 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 def check_tool_health(key: str, name: str, url: str) -> dict:
+    """ONLINE: the tool answered. WAKING: a sleeping Render service is starting (502/503/504, or no answer yet).
+    OFFLINE: it cannot be reached."""
     t0 = time.time()
-    base = {"key": key, "name": name, "url": url}
+    base = {"key": key, "name": name, "url": url, "checked_at": t0}
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "LeadDeck-HealthCheck/1.0"})
         with urllib.request.urlopen(req, timeout=HEALTH_TIMEOUT) as resp:
             return {**base, "status": "ONLINE", "code": resp.status, "latency_ms": int((time.time() - t0) * 1000)}
-    except urllib.error.HTTPError as e:  # the tool answered, so it is up
-        return {**base, "status": "ONLINE", "code": e.code, "latency_ms": int((time.time() - t0) * 1000)}
+    except urllib.error.HTTPError as e:  # any other error code still means the tool itself answered
+        return {**base, "status": "WAKING" if e.code in (502, 503, 504) else "ONLINE", "code": e.code, "latency_ms": int((time.time() - t0) * 1000)}
     except Exception as e:
-        return {**base, "status": "OFFLINE", "error": str(e), "latency_ms": int((time.time() - t0) * 1000)}
+        slow = isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError)
+        sleeps = (urllib.parse.urlsplit(url).hostname or "").endswith(".onrender.com")
+        return {**base, "status": "WAKING" if slow and sleeps else "OFFLINE", "error": str(e), "latency_ms": int((time.time() - t0) * 1000)}
 
 
 def create_app(settings: Settings | None = None, db: Database | None = None, http_get=None, health_fn=None, provider=None) -> Flask:
@@ -89,9 +94,10 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
         @wraps(fn)
         def wrapper(*a, **kw):
             if not current_user():
-                if request.path.startswith("/api/"):
+                opened = request.method == "GET" and "text/html" in request.headers.get("Accept", "")   # a page or download link, not a script
+                if request.path.startswith("/api/") and not opened:
                     return jsonify(error="login required"), 401
-                return redirect("/login")
+                return redirect("/login" if request.path == "/" else "/login?expired=1")
             return fn(*a, **kw)
         return wrapper
 

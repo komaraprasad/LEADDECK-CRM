@@ -158,7 +158,7 @@ def test_repick_fixes_personal_primary_but_keeps_manual_email(db):
     db.insert("contact_points", {"person_id": a, "kind": "email", "value": "a@acme.com", "provider": "rocketreach", "provider_grade": "A", "verification": "valid", "is_primary": 0})
     db.insert("contact_points", {"person_id": b, "kind": "email", "value": "b@acme.com", "provider": "rocketreach", "provider_grade": "A", "verification": "valid", "is_primary": 1})
     for pid in (a, b, a):   # twice for a: choosing again changes nothing
-        E._pick_primary(db, pid, "email", E._company_domain(db, pid))
+        E._pick_primary(db, pid, "email")
     assert _primary(db, a) == ["a@acme.com"] and db.one("SELECT email FROM people WHERE id=?", (a,))["email"] == "a@acme.com"
     assert db.one("SELECT email FROM people WHERE id=?", (b,))["email"] == "typed-by-user@yahoo.com"  # never came from enrichment
 
@@ -678,7 +678,7 @@ def test_hiringbadge_sheet_has_hiring_for_status_website_and_dates(db):
     from backend.merge import upsert_records
     from backend.exporter import build_xlsx
     row = {"id": 1, "name": "Rae H", "profile_url": "https://www.linkedin.com/in/rae-h", "title": "Senior Recruiter", "headline": "Hiring",
-           "company": "Sample Bank", "company_industry": "Banking", "company_size": "10,001+ employees", "company_website": "samplebank.example",
+           "company": "Sample Bank", "company_industry": "Banking", "company_size": "10,001+ employees", "company_website": "samplebank.example",   # may be the tool's guess: not used
            "hiring_for": "Lead Software Engineer · Sample Bank · Hyderabad (Hybrid)", "status": "Badge confirmed",
            "location": "Hyderabad, Telangana, India", "first_found": "2026-11-27 13:22:19", "last_seen": "2026-11-27 13:22:19"}
     upsert_records(db, map_payload({"leads": [row]}).records)
@@ -689,7 +689,7 @@ def test_hiringbadge_sheet_has_hiring_for_status_website_and_dates(db):
     assert hdr[:4] == ["Name", "Title", "Headline", "Lead Type"] and hdr[-1] == "Found By"
     assert "Name Source" not in hdr and "Do Not Contact" not in hdr
     assert val("Hiring For").startswith("Lead Software Engineer") and val("Hiring Status") == "Badge confirmed"
-    assert val("Company Website") == "samplebank.example" and val("Date Collected (UTC)")
+    assert val("Company Website") is None and val("Date Collected (UTC)")
     assert val("Email") in (None, "") and "All Phones" in hdr          # enrichment group present, empty
 
 
@@ -868,17 +868,6 @@ def test_exports_say_who_needs_review_and_why(db):
     assert export_rows(db, ids=[]) == []
 
 
-def test_domain_fits_company():
-    fits = lambda d, name, site="": E._domain_fits(d, site, name)
-    for d, name, site in (("acme.com", "Acme", "acme.com"), ("mail.acme.com", "Other", "acme.com"), ("examplo.net", "EXAMPLO GmbH", "examplo.ai"),
-                          ("sampletonsolution.com", "Sampleton Solutions", "sampleton.co.in"), ("tcs.com", "Tata Consultancy Services", ""),
-                          ("theknowledgemakers.com", "Knowledge Makers Private Limited", ""), ("sample-cx.com", "SampleCX", ""), ("yahoo.com", "Yahoo", ""),
-                          ("anything.com", "", ""), ("anything.com", None, "")):
-        assert fits(d, name, site), (d, name)
-    for d, name, site in (("fb.com", "Examplo AI", ""), ("capgemini.com", "IBM", "ibm.com"), ("othertech.com", "Sampleton Technologies", ""), ("gmail.com", "Acme", "")):
-        assert not fits(d, name, site), (d, name)
-
-
 def test_main_email_away_from_the_company_needs_review(db):
     from backend.leads import export_rows
     a, b, c, d, e = (mkperson(db, n, u, "Acme") for n, u in (("Good One", "u1"), ("Else Where", "u2"), ("Home Mail", "u3"), ("Job Seeker", "u4"), ("Both Doubts", "u5")))
@@ -887,7 +876,7 @@ def test_main_email_away_from_the_company_needs_review(db):
     camp = mkcamp(db, [a, b, c, d, e])
     assert not any(r["needs_review"] for r in export_rows(db, ids=[a, b, c, d, e]))       # nothing looked up yet
     E.run_enrichment(db, FakeProvider({a: prof_for("Good One", "Acme", "g@acme.com"), b: prof_for("Else Where", "Acme", "e@fb.com"),
-                                       c: prof_for("Home Mail", "Acme", "h@gmail.com"), d: prof_for("Job Seeker", "Acme", "s@gmail.com"),
+                                       c: prof_for("Home Mail", "Acme", "home.m@gmail.com"), d: prof_for("Job Seeker", "Acme", "seeker1@gmail.com"),
                                        e: prof_for("Both Doubts", "NewCo", "b@newco.com")}), camp, 10, 10)
     got = {r["id"]: r["needs_review"] for r in export_rows(db, ids=[a, b, c, d, e])}
     assert got[a] == "" and got[d] == ""                                                  # a personal mailbox is normal for a candidate
@@ -895,23 +884,6 @@ def test_main_email_away_from_the_company_needs_review(db):
     assert got[c] == "main email is a personal address (gmail.com)"
     assert "provider lists NewCo" in got[e] and "; main email is at newco.com" in got[e]
     assert E.campaign_stats(db, camp)["needs_review"] == 3                                # the campaign screen counts the same leads
-
-
-def test_personal_email_and_system_host_rules():
-    assert E.is_personal_email("sample@yahoo.com") and E.is_personal_email("hr.x@gmail.com") and E.is_personal_email("a@own-site.com", "personal")
-    assert not E.is_personal_email("sample.k@acme.com")
-    for host in ("greenhouse.valtech.com", "jobs.acme.com", "mail.acme.co.in"):
-        assert E.is_system_email_host(host), host
-    for host in ("hcltech.com", "results-cx.com", "lever.co", "jobs.co.in", "mail.com", "email.com", "uk.acme.com", ""):
-        assert not E.is_system_email_host(host), host
-
-
-def test_phone_looks_valid():
-    for n in ("+91 94000 00000", "+91 280 000 0000", "+91 510 000 0000", "+91 22 0000 0000", "+91 (0)80 0000 0000", "+91 1800 000 0000",   # mobile, area codes, toll-free
-              "+1 512-000-0000", "+353 50 000 0000", "+1 512-000-0000 ext 12", "9482000000"):
-        assert E.phone_looks_valid(n), n
-    for n in ("+91 441189", "+91 94000 000000", "+91 94000 0000", "+1 5551", "+44 1234 5678 9012 3456", "12345", "", None):
-        assert not E.phone_looks_valid(n), n
 
 
 def _valid_mails(*mails, phone=None, office=None):
@@ -931,8 +903,8 @@ def test_valid_email_counts_work_addresses_only_everywhere(db):
     for i in ids:
         db.insert("lead_sources", {"person_id": i, "tool": "hiringbadge", "kind": "person", "source_key": f"k{i}"})
     script = {i: _valid_mails(f"p{i}@acme.com") for i in ids[:23]}
-    script[ids[23]] = _valid_mails("both@gmail.com", "both@acme.com")                       # work and personal: counts as work
-    script.update({i: _valid_mails(f"p{i}@gmail.com") for i in ids[24:27]})                 # 27 valid in all, 3 personal only
+    script[ids[23]] = _valid_mails("sample.both@gmail.com", "both@acme.com")                       # work and personal: counts as work
+    script.update({i: _valid_mails(f"sample{i}@gmail.com") for i in ids[24:27]})                 # 27 valid in all, 3 personal only
     script[ids[27]] = ProviderResult("matched", [ContactValue("guess@acme.com", "unverified")], credits_used=1)
     camp = mkcamp(db, ids)
     E.run_enrichment(db, FakeProvider(script), camp, 50, 50)
@@ -944,19 +916,19 @@ def test_valid_email_counts_work_addresses_only_everywhere(db):
     ws = load_workbook(io.BytesIO(build_xlsx(rows)))["Summary"]
     total = dict(zip([c.value for c in ws[4]], [c.value for c in ws[5]]))
     assert (total["Valid work email"], total["Personal email only"], total["With email"]) == (24, 3, 28)
-    assert {r["personal_email"] for r in rows if r["id"] == ids[23]} == {"both@gmail.com"}   # recognised without the provider's label
+    assert {r["personal_email"] for r in rows if r["id"] == ids[23]} == {"sample.both@gmail.com"}   # recognised without the provider's label
 
 
 def test_bad_phone_and_system_address_need_review(db):
     from backend.leads import export_rows
     a, b, c = (mkperson(db, n, u, "Acme") for n, u in (("Short Phone", "u1"), ("Job Board", "u2"), ("All Good", "u3")))
     camp = mkcamp(db, [a, b, c])
-    E.run_enrichment(db, FakeProvider({a: _valid_mails("a@acme.com", phone="+91 441189", office="+91 12"), b: _valid_mails("b@greenhouse.acme.com"),
-                                       c: _valid_mails("c@acme.com", phone="+91 94000 00000", office="+91 1800 000 0000")}), camp, 10, 10)
+    E.run_enrichment(db, FakeProvider({a: _valid_mails("a@acme.com", phone="+91 440000", office="+91 12"), b: _valid_mails("b@greenhouse.acme.com"),
+                                       c: _valid_mails("c@acme.com", phone="+91 90000 12345", office="+91 1800 200 0000")}), camp, 10, 10)
     rows = {r["id"]: r for r in export_rows(db, ids=[a, b, c])}
-    assert rows[a]["needs_review"] == ("phone number looks invalid (+91 441189): check before calling; "
+    assert rows[a]["needs_review"] == ("phone number looks invalid (+91 440000): check before calling; "
                                        "company phone number looks invalid (+91 12): check before calling")
-    assert rows[a]["phone"] == "+91 441189"                                                 # flagged, never removed
+    assert rows[a]["phone"] == "+91 440000"                                                 # flagged, never removed
     assert rows[b]["needs_review"] == "email subdomain looks like a job-board or system address (greenhouse.acme.com)"
     assert rows[c]["needs_review"] == "" and E.campaign_stats(db, camp)["needs_review"] == 2
 
@@ -972,3 +944,13 @@ def test_stats_of_a_campaign_without_runs(wapp):
     assert c.get(f"/api/enrich/runs?campaign_id={second}").get_json()["items"] == []        # ... so this one has boxes but no runs
     r = c.get(f"/api/campaigns/{empty}/enrich/stats")
     assert r.status_code == 200 and r.get_json()["personal_email_only"] == 0
+
+
+def test_remove_lead_from_campaign_keeps_the_lead(wapp):
+    app, _ = wapp
+    db = app.config["DB"]
+    c, a, b = logged(app), mkperson(db, "Sample One", "u1", "Acme"), mkperson(db, "Sample Two", "u2", "Acme")
+    camp = mkcamp(db, [a, b])
+    assert c.delete(f"/api/campaigns/{camp}/leads/{a}").get_json() == {"removed": 1}
+    assert [x["id"] for x in c.get(f"/api/campaigns/{camp}").get_json()["leads"]] == [b]
+    assert db.one("SELECT 1 AS x FROM people WHERE id=?", (a,))

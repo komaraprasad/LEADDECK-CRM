@@ -12,8 +12,8 @@ from datetime import date, datetime, timedelta, timezone
 from backend import crm
 from backend.config import TOOL_LABELS
 from backend.db import Database
-from backend.enrich import split_valid_emails
-from backend.leads import SCORE_SQL, _FROM, HAS_EMAIL_SQL
+from backend import contact_quality as CQ
+from backend.leads import _FROM
 
 RANGES = (7, 30, 90)
 DEFAULT_DAYS = 30
@@ -88,13 +88,15 @@ def _stale(db: Database) -> int:
     return n
 
 
-def _valid_emails(db: Database, start: str = "", end: str = "9999") -> tuple[set[int], set[int]]:
-    """(people with a valid work email, people with only a valid personal one), for emails found in [start, end)."""
-    return split_valid_emails(db.query("SELECT person_id, kind, value, line_type, verification FROM contact_points WHERE kind='email' AND verification='valid' "
-                                       "AND COALESCE(found_at,'') >= ? AND COALESCE(found_at,'') < ?", (start, end)))
+def _valid_emails_found(people: dict, start: str, end: str = "9999") -> int:
+    """Leads whose first verified email that is not personal was found in [start, end)."""
+    return sum(1 for x in people.values() if any(
+        c["verification"] == "valid" and start <= (c["found_at"] or "") < end
+        and CQ.classify_email(c["value"], x["company_name"], x["company_website"], c["line_type"]) != "personal"
+        for c in x["contact"]["emails"] if not c.get("from_tool")))
 
 
-def _period(db: Database, start: str, end: str) -> dict:
+def _period(db: Database, people: dict, start: str, end: str) -> dict:
     """In-period totals for [start, end) so the current window can be compared with the one before it."""
     rng = (start, end)
     items = db.query("SELECT status, COUNT(*) AS n, COALESCE(SUM(credits_used),0) AS credits FROM enrichment_items "
@@ -102,7 +104,7 @@ def _period(db: Database, start: str, end: str) -> dict:
     looked = sum(int(r["n"]) for r in items)
     matched = sum(int(r["n"]) for r in items if r["status"] == "matched")
     credits = sum(int(r["credits"]) for r in items)
-    valid = len(_valid_emails(db, *rng)[0])
+    valid = _valid_emails_found(people, start, end)
     meetings = len([1 for r in db.query("SELECT DISTINCT person_id, detail FROM lead_events WHERE type='stage_change' AND created_at >= ? AND created_at < ?", rng)
                     if '"to": "meeting"' in (r["detail"] or "")])
     return {
@@ -124,28 +126,27 @@ def overview(db: Database, days: int = DEFAULT_DAYS, now: datetime | None = None
 
     # ---- leads and contact coverage
     total = _n(db, "SELECT COUNT(*) AS n FROM people")
-    work_email, personal_only = _valid_emails(db)
+    people = CQ.load(db)
+    t = CQ.summarize(list(people.values()))
     leads = {
         "total": total,
         "in_campaigns": _n(db, "SELECT COUNT(DISTINCT person_id) AS n FROM campaign_leads"),
-        "valid_email": len(work_email), "personal_email_only": len(personal_only),
-        "with_phone": _n(db, "SELECT COUNT(*) AS n FROM people WHERE COALESCE(phone,'') <> ''"),
+        "valid_email": t["work_email_valid"], "with_phone": t["direct_phone"], "has_phone": t["direct_phone"],
+        **{k: t[k] for k in ("has_email", "personal_email_only", "company_phone_only", "has_any_contact", "no_contact", "needs_review")},
         "do_not_contact": _n(db, "SELECT COUNT(*) AS n FROM people WHERE do_not_contact=1"),
         "added_in_period": _n(db, "SELECT COUNT(*) AS n FROM people WHERE first_seen >= ?", (since,)),
     }
     leads["valid_email_rate"] = _pct(leads["valid_email"], total)
     leads["phone_rate"] = _pct(leads["with_phone"], total)
 
-    q = db.one(f"SELECT SUM(CASE WHEN s >= 50 THEN 1 ELSE 0 END) AS high, SUM(CASE WHEN s >= 20 AND s < 50 THEN 1 ELSE 0 END) AS medium, "
-               f"SUM(CASE WHEN s < 20 THEN 1 ELSE 0 END) AS low FROM (SELECT {SCORE_SQL} AS s {_FROM}) t") or {}
-    quality = {k: int(q.get(k) or 0) for k in ("high", "medium", "low")}
+    quality = {k: t[k] for k in ("high", "medium", "low")}
 
     # ---- enrichment (credits are LeadDeck's own count, not the provider's dashboard)
     items = {r["status"]: r for r in db.query("SELECT status, COUNT(*) AS n, COALESCE(SUM(credits_used),0) AS credits FROM enrichment_items WHERE created_at >= ? GROUP BY status", (since,))}
     looked = sum(r["n"] for r in items.values())
     matched = items.get("matched", {}).get("n", 0)
     credits = sum(int(r["credits"]) for r in items.values())
-    valid_found = len(_valid_emails(db, since)[0])
+    valid_found = _valid_emails_found(people, since)
     credits_all = _n(db, "SELECT COALESCE(SUM(credits_used),0) AS n FROM enrichment_items")
     enrichment = {
         "lookups": looked, "matched": matched, "not_found": items.get("not_found", {}).get("n", 0),
@@ -195,39 +196,32 @@ def overview(db: Database, days: int = DEFAULT_DAYS, now: datetime | None = None
     }
 
     # ---- sources: which of the four tools produces reachable leads
-    src = db.query(f"SELECT s.tool AS tool, COUNT(*) AS leads, "
-                   f"SUM(CASE WHEN COALESCE(p.phone,'') <> '' THEN 1 ELSE 0 END) AS with_phone, AVG({SCORE_SQL}) AS avg_score "
-                   f"FROM (SELECT DISTINCT tool, person_id FROM lead_sources WHERE person_id IS NOT NULL) s "
-                   f"JOIN people p ON p.id = s.person_id LEFT JOIN companies c ON c.id = p.company_id LEFT JOIN crm_leads cl ON cl.person_id = p.id "
-                   f"GROUP BY s.tool ORDER BY leads DESC")
-    by_tool: dict[str, int] = {}
-    for r in db.query("SELECT DISTINCT tool, person_id FROM lead_sources WHERE person_id IS NOT NULL"):
-        by_tool[r["tool"]] = by_tool.get(r["tool"], 0) + (r["person_id"] in work_email)
-    sources = [{"tool": r["tool"], "label": TOOL_LABELS.get(r["tool"], r["tool"]), "leads": r["leads"], "valid_email": by_tool.get(r["tool"], 0),
-                "with_phone": int(r["with_phone"] or 0), "valid_email_rate": _pct(by_tool.get(r["tool"], 0), r["leads"]),
-                "avg_score": round(float(r["avg_score"] or 0), 1)} for r in src]
+    sources = []
+    for tool in {x for lead in people.values() for x in lead["tools"]}:
+        mine = [x for x in people.values() if tool in x["tools"]]
+        m, n = CQ.summarize(mine), len(mine)
+        sources.append({"tool": tool, "label": TOOL_LABELS.get(tool, tool), "leads": n, "valid_email": m["work_email_valid"], "valid_email_rate": _pct(m["work_email_valid"], n),
+                        "with_phone": m["direct_phone"], "has_phone": m["direct_phone"], "has_email": m["has_email"], "has_email_rate": _pct(m["has_email"], n),
+                        "avg_score": round(sum(x["contact"]["score"] for x in mine) / n, 1)})
+    sources.sort(key=lambda s: (-s["leads"], s["tool"]))
 
     # ---- the same window, one period earlier, for "vs previous period" comparisons
     end = (now + timedelta(seconds=1)).isoformat(timespec="seconds")
     prev_since = (now - timedelta(days=2 * days)).isoformat(timespec="seconds")
-    compare = {"current": _period(db, since, end), "previous": _period(db, prev_since, since)}
+    compare = {"current": _period(db, people, since, end), "previous": _period(db, people, prev_since, since)}
     leads["by_day"] = _day_series(db.query("SELECT substr(first_seen,1,10) AS d, COUNT(*) AS added FROM people WHERE substr(first_seen,1,10) >= ? "
                                            "GROUP BY substr(first_seen,1,10)", (day_cut,)), days, today, ("added",))
 
     extra = _breakdowns(db)
-    leads["has_email"], leads["has_phone"] = extra.pop("has_email"), extra.pop("has_phone")
     leads["has_email_rate"], leads["has_phone_rate"] = _pct(leads["has_email"], total), _pct(leads["has_phone"], total)
     per = extra.pop("per_tool")
     for s in sources:
         s.update(per.get(s["tool"], {}))
-        s["has_email_rate"] = _pct(s.get("has_email", 0), s["leads"])
         s["enriched_rate"] = _pct(s.get("enriched", 0), s["leads"])
     return {**extra, "days": days, "compare": compare, "generated_at": now.isoformat(timespec="seconds"), "leads": leads, "quality": quality, "funnel": _funnel(db),
             "enrichment": enrichment, "crm": crm_block, "tasks": tasks, "outreach": outreach, "sources": sources}
 
 
-_HAS_EMAIL = HAS_EMAIL_SQL   # the same definition as the Leads "Has email" filter and exports
-_HAS_PHONE = ("(COALESCE(p.phone,'') <> '' OR EXISTS (SELECT 1 FROM contact_points x WHERE x.person_id = p.id AND x.kind='phone'))")
 _ENRICHED = "EXISTS (SELECT 1 FROM enrichment_items i WHERE i.person_id = p.id AND i.status='matched')"
 
 
@@ -243,8 +237,6 @@ def _city(loc: str) -> str:
 def _breakdowns(db: Database) -> dict:
     """Any-source contact coverage, per-tool facts, lead types and top companies / locations."""
     out = {
-        "has_email": _n(db, f"SELECT COUNT(*) AS n FROM people p WHERE {_HAS_EMAIL}"),
-        "has_phone": _n(db, f"SELECT COUNT(*) AS n FROM people p WHERE {_HAS_PHONE}"),
         "lead_types": [{"type": r["t"], "leads": int(r["n"])} for r in db.query(
             "SELECT COALESCE(NULLIF(lead_type,''),'unknown') AS t, COUNT(*) AS n FROM people GROUP BY COALESCE(NULLIF(lead_type,''),'unknown') ORDER BY n DESC")],
         "top_companies": [{"name": r["name"], "leads": int(r["n"])} for r in db.query(
@@ -259,10 +251,9 @@ def _breakdowns(db: Database) -> dict:
     out["top_locations"] = [{"name": k, "leads": v} for k, v in sorted(cities.items(), key=lambda kv: (-kv[1], kv[0]))[:5]]
 
     per: dict[str, dict] = {}
-    for r in db.query(f"SELECT s.tool AS tool, SUM(CASE WHEN {_HAS_EMAIL} THEN 1 ELSE 0 END) AS e, "
-                      f"SUM(CASE WHEN {_HAS_PHONE} THEN 1 ELSE 0 END) AS ph, SUM(CASE WHEN {_ENRICHED} THEN 1 ELSE 0 END) AS en "
+    for r in db.query(f"SELECT s.tool AS tool, SUM(CASE WHEN {_ENRICHED} THEN 1 ELSE 0 END) AS en "
                       f"FROM (SELECT DISTINCT tool, person_id FROM lead_sources WHERE person_id IS NOT NULL) s JOIN people p ON p.id = s.person_id GROUP BY s.tool"):
-        per[r["tool"]] = {"has_email": int(r["e"] or 0), "has_phone": int(r["ph"] or 0), "enriched": int(r["en"] or 0)}
+        per[r["tool"]] = {"enriched": int(r["en"] or 0)}
 
     # per tool: last sync and the tool's own counts
     tools = []

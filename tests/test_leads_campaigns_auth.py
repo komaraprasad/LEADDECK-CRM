@@ -138,8 +138,8 @@ def test_title_filter_matches_job_title_not_headline(db):
 def test_name_sort_uses_displayed_name_ignores_case_empty_last(db):
     _people(db)
     shown = lambda d: [r["display_name"] for r in L.list_leads(db, {}, sort="name", direction=d)["items"]]
-    assert shown("asc") == ["anil Mehta", "Bharat Rao", "Chitra Das", "Meena Iyer", "Yusuf Ali", "Zara Khan", None]
-    assert shown("desc") == ["Zara Khan", "Yusuf Ali", "Meena Iyer", "Chitra Das", "Bharat Rao", "anil Mehta", None]
+    assert shown("asc") == ["anil Mehta", "Chitra Das", "Meena Iyer", "Zara Khan", "Bharat Rao", "Yusuf Ali", None]   # names read from a link come last
+    assert shown("desc") == ["Zara Khan", "Meena Iyer", "Chitra Das", "anil Mehta", "Yusuf Ali", "Bharat Rao", None]
 
 
 def _email_cases(db):
@@ -163,7 +163,7 @@ def _email_cases(db):
     cp("Unverified Found", "maybe@acme.example", "unknown", 1)          # never copied to the Email field (not valid)
     cp("Invalid Only", "bad@acme.example", "invalid")
     cp("Tool Email Bounced", "gone@acme.example", "invalid")
-    cp("Personal Unverified", "someone@gmail.example", "unverified", 1, "personal")
+    cp("Personal Unverified", "personal.u@gmail.example", "unverified", 1, "personal")
     return pid
 
 
@@ -186,7 +186,7 @@ def test_unverified_email_is_shown_when_email_field_is_empty(db):
     _email_cases(db)
     rows = {r["display_name"]: r for r in L.list_leads(db, {}, page_size=200)["items"]}
     assert rows["Unverified Found"]["email"] == "maybe@acme.example" and rows["Unverified Found"]["email_status"] == "unknown"
-    assert rows["Personal Unverified"]["email"] == "someone@gmail.example"
+    assert rows["Personal Unverified"]["email"] == "personal.u@gmail.example"
     assert rows["Invalid Only"]["email"] in (None, "")                   # an invalid email is never shown as the email
     assert rows["Tool Email"]["email"] == "tool@acme.example"            # a tool's email is unchanged
     assert db.one("SELECT email FROM people WHERE full_name='Unverified Found'")["email"] is None   # display only, nothing stored

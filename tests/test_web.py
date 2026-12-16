@@ -50,7 +50,7 @@ def test_everything_but_health_login_assets_needs_login(app):
     for p in ("/api/leads", "/api/campaigns", "/api/sync/status", "/api/leads/export.csv", "/api/auth/me", "/api/sync/runs"):
         assert c.get(p).status_code == 401, p
     for p in ("/", "/leads", "/campaigns", "/sync"):
-        r = c.get(p); assert r.status_code == 302 and r.headers["Location"].endswith("/login"), p
+        r = c.get(p); assert r.status_code == 302 and r.headers["Location"].split("?")[0].endswith("/login"), p
     assert c.get("/login").status_code == 200 and c.get("/healthz").status_code == 200
     assert c.get("/assets/app.js").status_code == 200 and c.get("/assets/../backend/web.py").status_code == 404
     r = c.get("/api/health"); assert r.status_code == 401 and "Access-Control-Allow-Origin" not in r.headers  # tool URLs and errors are not public
@@ -179,3 +179,27 @@ def test_on_render_a_missing_database_url_stops_startup(monkeypatch):
         create_app(Settings(secret_key=good_key, database_url=""), Database("sqlite:///:memory:"))
     monkeypatch.delenv("RENDER")
     create_app(Settings(secret_key=good_key, database_url="sqlite:///leaddeck.db"), Database("sqlite:///:memory:"))  # laptop: fine
+
+
+def test_ended_session_goes_to_sign_in_with_a_message(app):
+    c = app.test_client()
+    assert c.get("/leads").headers["Location"].endswith("/login?expired=1") and c.get("/").headers["Location"].endswith("/login")
+    r = c.get("/api/leads/export.csv", headers={"Accept": "text/html,*/*"})           # a download link: never raw JSON in the browser
+    assert r.status_code == 302 and r.headers["Location"].endswith("/login?expired=1")
+    assert c.get("/api/leads", headers={"Accept": "*/*"}).status_code == 401          # a script gets a 401 and redirects itself
+
+
+def test_tool_health_tells_waking_from_offline(monkeypatch):
+    import urllib.error
+    from backend import web
+    def answer(result):
+        def opener(*a, **k):
+            raise result
+        monkeypatch.setattr(web.urllib.request, "urlopen", opener)
+    http = lambda code: urllib.error.HTTPError("u", code, "x", {}, None)
+    render, other = "https://sample.onrender.com", "http://192.0.2.1:5000"
+    for result, url, want in ((http(503), render, "WAKING"), (http(502), other, "WAKING"), (http(404), render, "ONLINE"), (TimeoutError("slow"), render, "WAKING"),
+                              (urllib.error.URLError(TimeoutError("slow")), render, "WAKING"), (TimeoutError("slow"), other, "OFFLINE"), (urllib.error.URLError("refused"), render, "OFFLINE")):
+        answer(result)
+        h = web.check_tool_health("k", "Sample", url)
+        assert h["status"] == want and h["checked_at"] > 0, (result, url)

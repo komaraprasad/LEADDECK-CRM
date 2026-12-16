@@ -110,7 +110,7 @@ def test_contact_score_rules(db):
 def test_total_matches_filtered_count_with_joins(db):
     for i in range(5):
         pid = person(db, f"P{i}", "Acme")
-        db.insert("contact_points", {"person_id": pid, "kind": "email", "value": f"{i}@x.com", "provider": "rr", "verification": "valid", "is_primary": 1})
+        db.insert("contact_points", {"person_id": pid, "kind": "email", "value": f"{i}@acme.com", "provider": "rr", "verification": "valid", "is_primary": 1})
     mkcamp(db, [1, 2]); crm.backfill(db)
     d = L.list_leads(db, {"quality": "high"}, page_size=2)
     assert d["total"] == 5 and len(d["items"]) == 2          # joins never duplicate rows

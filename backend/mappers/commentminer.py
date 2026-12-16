@@ -92,11 +92,6 @@ def map_payload(payload: object) -> MapResult:
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 
 
-def _host(website) -> str:
-    h = re.sub(r"^(https?://)?(www\.)?", "", (website or "").strip().lower()).split("/")[0]
-    return h
-
-
 def _emails_in(text) -> list:
     out = []
     for e in _EMAIL.findall(text or ""):
@@ -108,21 +103,20 @@ def _emails_in(text) -> list:
 
 def split_emails(given, comment_texts, website) -> tuple:
     """(main email, other emails from comments, the lead's emails). CommentMiner's email field can hold several
-    addresses ("a@x.com, b@gmail.com"); all are the lead's. The main one (used for enrichment / CRM) is the first,
+    addresses ("a@x.com, b@y.com"); all are the lead's. The main one (used for enrichment / CRM) is the first,
     except that a work address on the lead's own company website beats a personal mailbox. Addresses found only in
     comments, not in the email field, are listed separately: they may be a colleague's."""
-    from backend.enrich import PERSONAL_EMAIL_DOMAINS
+    from backend import contact_quality as CQ
     given_list = _emails_in(given)
     found = []
     for t in comment_texts:
         for e in _emails_in(t):
             if e not in found:
                 found.append(e)
-    host = _host(website)
-    dom = lambda e: e.rsplit("@", 1)[-1]
-    own = lambda e: bool(host) and (dom(e) == host or dom(e).endswith("." + host) or host.endswith("." + dom(e)))
+    site = CQ.domain_of(website)
+    own = lambda e: CQ.same_site(CQ.domain_of(e), site)
     main = given_list[0] if given_list else None
-    if main and dom(main) in PERSONAL_EMAIL_DOMAINS:
+    if main and CQ.classify_email(main) == "personal":
         main = next((e for e in given_list if own(e)), None) or next((e for e in found if own(e)), None) or main
     elif not main:
         main = next((e for e in found if own(e)), None) or (found[0] if found else None)

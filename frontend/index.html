@@ -263,7 +263,7 @@
     }
 
     function renderStatus() {
-      let online = 0, latSum = 0;
+      let online = 0, waking = 0, latSum = 0;
       TOOLS.forEach(t => {
         const el = $('status-' + t.key); if (!el) return;
         const h = health && health[t.key];
@@ -277,8 +277,12 @@
           const col = h.latency_ms < 600 ? '#10b981' : h.latency_ms < 1500 ? '#f59e0b' : '#ef4444';
           el.innerHTML = `<div class="flex items-center gap-2 text-[12.5px] font-semibold text-emerald-600"><span class="w-2 h-2 rounded-full bg-emerald-500 pulse"></span>Operational<span class="mono text-[11px] text-slate-400 font-medium">${h.latency_ms} ms</span></div>
             <div class="mt-2 h-1 w-24 rounded-full bg-slate-100 overflow-hidden"><div class="lat h-full rounded-full" style="width:0;background:${col}" data-w="${pct}%"></div></div>`;
+        } else if (h.status === 'WAKING') {
+          waking++;
+          el.innerHTML = '<div class="flex items-center gap-2 text-[12.5px] font-semibold text-amber-600"><span class="w-2 h-2 rounded-full bg-amber-500 pulse"></span>Waking up</div><div class="text-[11px] text-slate-400 mt-1">Usually ready in about a minute</div>';
         } else {
-          el.innerHTML = '<div class="flex items-center gap-2 text-[12.5px] font-semibold text-rose-500"><span class="w-2 h-2 rounded-full bg-rose-500"></span>Offline</div><div class="text-[11px] text-slate-400 mt-1">May be waking up — retry shortly</div>';
+          const at = h.checked_at ? 'Last checked ' + new Date(h.checked_at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Could not be reached';
+          el.innerHTML = '<div class="flex items-center gap-2 text-[12.5px] font-semibold text-rose-500"><span class="w-2 h-2 rounded-full bg-rose-500"></span>Offline</div><div class="text-[11px] text-slate-400 mt-1">' + at + '</div>';
         }
       });
       requestAnimationFrame(() => document.querySelectorAll('.lat[data-w]').forEach(b => b.style.width = b.dataset.w));
@@ -294,7 +298,7 @@
       const all = online === TOOLS.length;
       b.className = `flex items-center gap-2 px-3 py-1.5 rounded-full text-[13px] font-semibold transition-colors ${all ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100' : 'bg-amber-50 text-amber-700 hover:bg-amber-100'}`;
       b.innerHTML = `<span class="w-2 h-2 rounded-full ${all ? 'bg-emerald-500' : 'bg-amber-500'} pulse"></span>${online}/${TOOLS.length} online`;
-      $('heroStatus').textContent = all ? 'All systems operational' : `${TOOLS.length - online} tool(s) need attention`;
+      $('heroStatus').textContent = all ? 'All systems operational' : online + waking === TOOLS.length ? `${waking} tool(s) waking up` : `${TOOLS.length - online - waking} tool(s) need attention`;
       countUp($('kOnline'), online);
       countUp($('kLat'), online ? Math.round(latSum / online) : 0);
       $('lastCheck').textContent = 'checked ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -354,6 +358,7 @@
       if (manual) { health = null; renderStatus.failed = false; renderStatus(); }
       try {
         const res = await fetch('/api/health', { cache: 'no-store' });
+        if (res.status === 401) { location.href = '/login?expired=1'; return; }
         if (!res.ok) throw new Error(res.status);
         health = (await res.json()).tools;
         renderStatus.failed = false;
