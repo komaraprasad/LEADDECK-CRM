@@ -90,6 +90,54 @@ def _pick_primary(db: Database, pid: int, kind: str) -> None:
         db.update("people", pid, {"phone": best["value"]})
 
 
+def recheck_contacts(db: Database, apply: bool = False, actor: str = "system") -> list[dict]:
+    """Apply today's rules to leads looked up earlier, from stored data only (no lookups). Returns every change as
+    {lead, name, field, old, new}; nothing is written unless apply=True. Running it again changes nothing.
+      - main email: only one that came from enrichment is ever replaced, never one a tool gave; all addresses are kept
+      - stage: only Ready -> Enriched, when the lead has no verified email at its company. No other stage is touched
+      - quality, score and valid email kind are computed when shown, so they are reported here but not stored
+    Each write is logged in the lead's timeline."""
+    from backend import crm
+    leads = CQ.load(db)
+    ready = {r["person_id"]: r["id"] for r in db.query("SELECT id, person_id FROM crm_leads WHERE stage='ready'")}
+    swaps = {}
+    for pid, x in leads.items():
+        stored, cps = (x["email"] or "").strip(), [c for c in x["points"] if c["kind"] == "email"]
+        best = CQ.choose_primary_email(cps, x["company_name"], x["company_website"], x["full_name"])
+        if not best or best["value"].lower() == stored.lower():
+            continue
+        if (stored and any(c["value"].lower() == stored.lower() for c in cps)) or (not stored and best["verification"] == "valid"):
+            swaps[pid] = best
+    if swaps:   # leave an address alone when a tool gave it too
+        for s in db.query(f"SELECT person_id, raw_payload FROM lead_sources WHERE person_id IN ({CQ.id_list(swaps)})"):
+            stored = (leads[s["person_id"]]["email"] or "").strip().lower()
+            if stored and stored in (s["raw_payload"] or "").lower():
+                swaps.pop(s["person_id"], None)
+    changes, todo = [], []
+    for pid, x in sorted(leads.items()):
+        a = x["contact"]
+        b = CQ.assess({**x, "email": swaps[pid]["value"]}) if pid in swaps else a
+        demote = pid in ready and not b["verified_work_email"]
+        if pid not in swaps and not demote:
+            continue
+        diff = [(f, o, n) for f, o, n in (("main email", x["email"] or "", b["email"]), *((k, a[k], b[k]) for k in ("valid_email_kind", "quality", "score")),
+                                          ("stage", "ready" if demote else "", "enriched" if demote else "")) if o != n]
+        changes += [{"lead": pid, "name": x["full_name"] or "", "field": f, "old": o, "new": n} for f, o, n in diff]
+        todo.append((pid, demote, diff))
+    if apply and todo:
+        with db.transaction():
+            for pid, demote, diff in todo:
+                if pid in swaps:
+                    db.execute("UPDATE contact_points SET is_primary=0 WHERE person_id=? AND kind='email'", (pid,))
+                    db.update("contact_points", swaps[pid]["id"], {"is_primary": 1})
+                    db.update("people", pid, {"email": swaps[pid]["value"]})
+                    crm._event(db, pid, crm.RECHECK, {"changes": [list(d) for d in diff if d[0] != "stage"]}, actor)
+                if demote:
+                    db.update("crm_leads", ready[pid], {"stage": "enriched", "stage_changed_at": now_iso()})
+                    crm._event(db, pid, "stage_change", {"from": "ready", "to": "enriched", "auto": True, "reason": "re-check: no verified work email"}, actor)
+    return changes
+
+
 def _store_website(db: Database, pid: int, res: ProviderResult) -> None:
     """Keep the employer's own domain, as the provider reports it. Only for the same employer, and only when ours is
     blank or came from Hiring Badge Finder, which may have guessed it from the company's name."""
@@ -308,7 +356,7 @@ def campaign_stats(db: Database, cid: int) -> dict:
     rate = lambda k: round(t[k] / n, 3) if n else None
     return {"campaign_leads": len(ids), "looked_up": n, "matched": t["profile_matched"], "not_found": t["not_found"], "errors": t["errors"],
             "wrong_person": t["wrong_person"], "needs_review": t["needs_review"], "credits_used": int(credits),
-            "with_valid_email": t["work_email_valid"], "personal_email_only": t["personal_email_only"], "with_direct_phone": t["direct_phone"],
+            "with_valid_email": t["work_email_valid"], "personal_email_only": t["personal_email_only"], "email_needs_checking": t["email_needs_checking"], "with_direct_phone": t["direct_phone"],
             "company_phone_only": t["company_phone_only"], "no_phone_at_all": t["no_phone"], "no_contact": t["no_contact"],
             "has_any_contact": t["has_any_contact"], "has_email": t["has_email"],
             "credits_per_valid_email": round(credits / t["work_email_valid"], 2) if t["work_email_valid"] else None,

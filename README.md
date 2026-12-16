@@ -39,12 +39,17 @@ Every contact rule and number comes from `backend/contact_quality.py`. Campaign 
 | Profile matched | The latest lookup found the person's profile, with or without contact details |
 | Has any contact / No contact | There is / is not an email, a direct phone or a company phone |
 | Has email | A usable email of their own, from a tool or RocketReach; invalid ones and other people's are left out |
-| Valid email (verified work email) | RocketReach checked an address that is not personal. One away from the lead's company counts, and is in Needs review |
+| Valid email (verified work email) | RocketReach checked an address at the lead's own company |
+| Email needs checking | No such address, but a verified one at another company or on a system address such as `greenhouse.company.com` |
 | Personal email only | A verified email, but only a personal one such as Gmail |
 | Direct phone (Has phone) / Company phone only | A number of their own / only the employer's number |
 | Wrong person | RocketReach returned somebody else; nothing was saved |
 | Needs review | Another employer, a main email that is personal, a system address or away from the company, a doubtful phone number, or details hidden because they look like another person's |
 | Contact quality | High: a verified email at the company or a verified direct phone (score 50+). Medium: 20-49. Low: under 20 |
+| Idle (Needs attention) | No activity for 7 days (2 days for Replied) in Ready, Contacted, Replied, Interested or Meeting. New, Enriched and closed leads are never idle. Set in `backend/crm.py` (`IDLE_DAYS`) |
+
+When a rule changes, scores and counts follow at once. Stored main emails and Ready stages follow after an admin uses **Sync → Re-check existing leads**
+(preview first), or `python scripts/recompute_contact_quality.py` (`--apply` to save). Both use stored data only and log every change.
 
 ## Project layout
 
@@ -72,6 +77,7 @@ backend/            The Python code
   exporter.py       CSV / Excel export; importer.py reads a tool's own export file
 extension/          The LeadDeck browser extension (Chrome / Edge), downloaded by users from the Sync page
 scripts/            init_env.py (local .env), manage_user.py (add user / reset password),
+                    recompute_contact_quality.py (re-check existing leads),
                     ci_failures_to_annotations.py (CI)
 tests/              pytest suite (offline; network is blocked in tests)
 ```

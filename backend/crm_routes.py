@@ -35,7 +35,7 @@ def register(app, db, settings, login_required, current_user):
     def crm_board():
         per = min(intarg("per_stage") or 50, 200)
         return jsonify(crm.board(db, intarg("campaign_id"), request.args.get("owner") or None, (request.args.get("q") or "").strip() or None, per,
-                               (request.args.get("tool") or "").strip() or None))
+                               (request.args.get("tool") or "").strip() or None, request.args.get("idle") == "1"))
 
     @app.get("/api/crm/leads/<int:pid>")
     @login_required

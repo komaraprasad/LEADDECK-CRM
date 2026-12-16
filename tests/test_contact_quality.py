@@ -10,7 +10,7 @@ from backend import analytics, contact_quality as CQ, crm, enrich as E, leads as
 from backend.exporter import build_csv, build_xlsx
 from backend.providers.base import ContactValue, ProviderResult
 from tests.fake_provider import FakeProvider
-from tests.test_phase2 import mkcamp, mkperson
+from tests.test_phase2 import logged, mkcamp, mkperson, wapp  # noqa: F401  (wapp is a fixture)
 
 LEADS = json.loads((pathlib.Path(__file__).parent / "fixtures" / "synthetic_leads.json").read_text("utf-8"))
 
@@ -174,12 +174,13 @@ def build(db):
 def test_every_screen_and_export_gives_the_same_numbers(db):
     from openpyxl import load_workbook
     ids = build(db)
-    keys = ("has_email", "work_email_valid", "personal_email_only", "direct_phone", "company_phone_only", "has_any_contact", "no_contact", "needs_review")
+    keys = ("has_email", "work_email_valid", "email_needs_checking", "personal_email_only", "direct_phone", "company_phone_only", "has_any_contact", "no_contact", "needs_review")
     # counted here by hand from the fixture, so the app is not only compared with itself
     usable = lambda x: [e for e in x["emails"] if e[1] != "invalid" and not e[0].startswith(("zzsample1", "zz."))]
     valid = lambda x: [e for e in usable(x) if e[1] == "valid"]
     mail, phone = (lambda x: bool(usable(x) or x.get("tool_email"))), (lambda x: bool(x.get("phone") or x.get("tool_phone")))
-    want = dict(has_email=sum(map(mail, LEADS)), work_email_valid=sum(any(e[2] == "work" for e in valid(x)) for x in LEADS),
+    want = dict(has_email=sum(map(mail, LEADS)), work_email_valid=sum(any(e[0].endswith("@acme.example") for e in valid(x)) for x in LEADS),
+                email_needs_checking=sum(bool(valid(x)) and x["case"] in ("system", "elsewhere") for x in LEADS),
                 personal_email_only=sum(bool(valid(x)) and all(e[2] == "personal" for e in valid(x)) for x in LEADS),
                 direct_phone=sum(map(phone, LEADS)), company_phone_only=sum(bool(x.get("office")) and not phone(x) for x in LEADS))
     want["has_any_contact"] = sum(mail(x) or phone(x) or bool(x.get("office")) for x in LEADS)
@@ -191,7 +192,7 @@ def test_every_screen_and_export_gives_the_same_numbers(db):
     assert {k: CQ.summarize(list(CQ.load(db).values()))[k] for k in keys} == want
 
     a = analytics.overview(db)["leads"]
-    assert dict(has_email=a["has_email"], work_email_valid=a["valid_email"], personal_email_only=a["personal_email_only"], direct_phone=a["has_phone"],
+    assert dict(has_email=a["has_email"], work_email_valid=a["valid_email"], email_needs_checking=a["email_needs_checking"], personal_email_only=a["personal_email_only"], direct_phone=a["has_phone"],
                 company_phone_only=a["company_phone_only"], has_any_contact=a["has_any_contact"], no_contact=a["no_contact"], needs_review=a["needs_review"]) == want
 
     total = lambda **f: L.list_leads(db, f)["total"]
@@ -210,14 +211,14 @@ def test_every_screen_and_export_gives_the_same_numbers(db):
     assert got == {k: want[k] for k in got}
     ws = load_workbook(io.BytesIO(build_xlsx(rows)))["Summary"]
     x = dict(zip([c.value for c in ws[4]], [c.value for c in ws[5]]))
-    assert dict(has_email=x["With email"], work_email_valid=x["Valid work email"], personal_email_only=x["Personal email only"], direct_phone=x["With phone"],
+    assert dict(has_email=x["With email"], work_email_valid=x["Valid work email"], email_needs_checking=x["Email needs checking"], personal_email_only=x["Personal email only"], direct_phone=x["With phone"],
                 company_phone_only=x["Company phone only"], has_any_contact=x["Any contact"], no_contact=x["No contact"], needs_review=x["Needs review"]) == want
     assert "zzsample1" not in build_csv(rows).decode("utf-8-sig") and db.one("SELECT COUNT(*) AS n FROM contact_points WHERE value LIKE ?", ("zzsample1%",))["n"]
 
     looked = [i for i, f in zip(ids, LEADS) if f["status"]]                                      # campaign boxes cover looked-up leads
     s = E.campaign_stats(db, mkcamp(db, looked))
     t = CQ.summarize(list(CQ.load(db, looked).values()))
-    names = dict(has_email="has_email", work_email_valid="with_valid_email", personal_email_only="personal_email_only", direct_phone="with_direct_phone",
+    names = dict(has_email="has_email", work_email_valid="with_valid_email", email_needs_checking="email_needs_checking", personal_email_only="personal_email_only", direct_phone="with_direct_phone",
                  company_phone_only="company_phone_only", has_any_contact="has_any_contact", no_contact="no_contact", needs_review="needs_review")
     assert {k: s[v] for k, v in names.items()} == {k: t[k] for k in keys} and s["looked_up"] == len(looked)
 
@@ -291,3 +292,113 @@ def test_rules_live_in_one_module_only():
         text = f.read_text("utf-8")
         for mark in ("gmail.com", "hotmail", "greenhouse", "kind='phone'", 'verification"] == "valid" and c["kind"]', "SCORE_SQL", "HAS_EMAIL_SQL"):
             assert mark not in text, f"{mark} in {f.name}: contact rules belong in contact_quality.py"
+
+
+def test_flagged_verified_emails_are_not_work_emails():
+    kind = lambda *mails: CQ.assess(lead(*map(point, mails)))["valid_email_kind"]
+    assert kind("t@acme.com") == kind("t@fb.com", "t@acme.com") == "work"
+    assert kind("t@fb.com") == kind("t@greenhouse.acme.com") == kind("t@fb.com", "testa@gmail.com") == "check"
+    assert kind("testa@gmail.com") == "personal" and kind() == ""
+
+
+# ---------------------------------------------------- re-check existing leads
+def old_lead(db, n, mails, main, stage="ready", raw="{}"):
+    """A lead as an earlier version left it: `main` is both the stored email and the primary one."""
+    pid = mkperson(db, "Testa Person", f"u{n}", "Acme")
+    db.execute("UPDATE people SET email=?, lead_type='employer_contact' WHERE id=?", (main, pid))
+    db.insert("lead_sources", {"person_id": pid, "tool": "hiringbadge", "kind": "person", "source_key": f"k{n}", "raw_payload": raw})
+    for m in mails:
+        db.insert("contact_points", {"person_id": pid, "kind": "email", "value": m, "provider": "fake", "verification": "valid", "is_primary": int(m == main)})
+    db.insert("enrichment_items", {"run_id": 1, "person_id": pid, "provider": "fake", "status": "matched"})
+    crm.ensure_lead(db, pid)
+    db.execute("UPDATE crm_leads SET stage=? WHERE person_id=?", (stage, pid))
+    return pid
+
+
+def everything(db):
+    return {t: db.query(f"SELECT * FROM {t} ORDER BY id") for t in ("people", "contact_points", "crm_leads", "lead_events", "companies", "enrichment_items")}
+
+
+def test_recompute_script(db, capsys):
+    import importlib.util
+    path = pathlib.Path(__file__).resolve().parent.parent / "scripts" / "recompute_contact_quality.py"
+    spec = importlib.util.spec_from_file_location("recompute", path)
+    script = importlib.util.module_from_spec(spec); spec.loader.exec_module(script)
+    all3 = ["t@fb.com", "testa.person@acme.com", "testa@gmail.com"]
+    wrong = old_lead(db, 1, all3, "t@fb.com")
+    flagged, personal = old_lead(db, 2, ["t@fb.com"], "t@fb.com"), old_lead(db, 3, ["testa@gmail.com"], "testa@gmail.com")
+    good = old_lead(db, 4, ["t@acme.com"], "t@acme.com")
+    from_tool = old_lead(db, 5, all3, "testa@gmail.com", raw=json.dumps({"email": "Testa@gmail.com"}))
+    busy = {st: old_lead(db, 10 + n, ["t@fb.com"], "t@fb.com", st) for n, st in enumerate(("contacted", "replied", "interested", "meeting", "won", "lost"))}
+    before = everything(db)
+
+    assert script.main([], db=db) == 0 and everything(db) == before                       # dry run is the default
+    text = capsys.readouterr().out
+    assert f"lead {wrong}: main email: t@fb.com -> testa.person@acme.com" in text and f"lead {flagged}: stage: ready -> enriched" in text
+    assert script.main(["--dry-run"], db=db) == 0 and everything(db) == before
+    assert "3 lead(s) would change. Nothing was written" in capsys.readouterr().out
+
+    assert script.main(["--apply"], db=db) == 0
+    stage = {r["person_id"]: r["stage"] for r in db.query("SELECT person_id, stage FROM crm_leads")}
+    email = {r["id"]: r["email"] for r in db.query("SELECT id, email FROM people")}
+    assert email[wrong] == "testa.person@acme.com" and stage[wrong] == "ready"
+    assert stage[flagged] == stage[personal] == "enriched" and stage[good] == stage[from_tool] == "ready"
+    assert {st: stage[i] for st, i in busy.items()} == {st: st for st in busy}            # contacted and later: untouched
+    assert email[from_tool] == "testa@gmail.com"                                          # a tool's email is never replaced
+    after = everything(db)
+    assert len(after["contact_points"]) == len(before["contact_points"])                  # nothing deleted
+    new = [(e["person_id"], e["type"]) for e in after["lead_events"][len(before["lead_events"]):]]
+    assert sorted(new) == [(wrong, "contact_recheck"), (flagged, "stage_change"), (personal, "stage_change")]
+    capsys.readouterr()
+    assert script.main(["--apply"], db=db) == 0 and everything(db) == after               # the second time changes nothing
+    assert "0 lead(s) changed" in capsys.readouterr().out
+    rows = {r["id"]: r for r in L.export_rows(db, {})}
+    assert all(rows[i]["quality"] != "high" for i in (flagged, personal)) and rows[wrong]["quality"] == "high"
+
+
+def test_recheck_on_the_site_is_admin_only_and_needs_confirmation(wapp):
+    from backend import auth
+    from tests.test_web import Client
+    app, _ = wapp
+    db = app.config["DB"]
+    old_lead(db, 1, ["t@fb.com"], "t@fb.com")
+    admin = logged(app)
+    d = admin.get("/api/contacts/recheck").get_json()
+    assert d["applied"] is False and {"field": "stage", "lead": 1, "name": "Testa Person", "new": "enriched", "old": "ready"} in d["changes"]
+    assert admin.post("/api/contacts/recheck", json={}).status_code == 400
+    assert db.one("SELECT stage FROM crm_leads")["stage"] == "ready"
+    auth.create_user(db, "plain@example.com", "plainpass123", "user")
+    plain = Client(app)
+    plain.c.post("/api/auth/login", json={"email": "plain@example.com", "password": "plainpass123"})
+    assert plain.c.get("/api/contacts/recheck").status_code == 403
+    assert admin.post("/api/contacts/recheck", json={"confirm": True}).get_json()["applied"] is True
+    assert db.one("SELECT stage FROM crm_leads")["stage"] == "enriched" and admin.get("/api/contacts/recheck").get_json()["changes"] == []
+
+
+# ---------------------------------------------------------------------- idle
+def test_idle_is_one_number_everywhere(db):
+    from datetime import datetime, timedelta, timezone
+    ago = lambda d: (datetime.now(timezone.utc) - timedelta(days=d, minutes=5)).isoformat(timespec="seconds")
+    def at(days, stage):
+        pid = mkperson(db, "Testa Person", f"u{days}-{stage}-{len(db.query('SELECT id FROM people'))}", "Acme")
+        crm.ensure_lead(db, pid)
+        db.execute("UPDATE crm_leads SET stage=?, stage_changed_at=? WHERE person_id=?", (stage, ago(days), pid))
+        db.execute("UPDATE lead_events SET created_at=? WHERE person_id=?", (ago(days), pid))
+        return pid
+    idle = set()
+    for stage in crm.STAGES:
+        for days in (1, 6, 8, 30):
+            pid = at(days, stage)
+            if days >= {"ready": 7, "contacted": 7, "replied": 2, "interested": 7, "meeting": 7}.get(stage, 999):
+                idle.add(pid)
+    assert len(idle) == 11                                                                # 8 and 30 days in five stages, and 6 days in Replied
+    for _ in range(60):
+        at(0, "ready")                                                                    # newer leads used to push the idle ones off the board
+    crm._event(db, min(idle), crm.RECHECK, {}, "system")                                  # LeadDeck's own correction is not activity
+    full, only = crm.board(db), crm.board(db, idle_only=True)
+    shown = {i["person_id"] for c in only["columns"].values() for i in c["items"]}
+    assert set(crm.idle_leads(db)) == shown == idle                                       # "Idle only" lists exactly these
+    assert full["summary"]["idle"] == only["summary"]["idle"] == len(idle)                # "Needs attention"
+    assert sum(c["stale"] for c in full["columns"].values()) == len(idle)
+    assert analytics.overview(db)["crm"]["stale"] == len(idle)                            # Analytics message
+    assert full["columns"]["ready"]["count"] == only["columns"]["ready"]["count"] == 64

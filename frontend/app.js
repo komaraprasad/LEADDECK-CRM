@@ -579,11 +579,11 @@ const LD = (() => {
       stats = await api('/api/campaigns/' + id + '/enrich/stats');
       const pct = v => v == null ? 'n/a' : Math.round(v * 100) + '%';
       if (stats.looked_up) enrichCard.append(el('div', { class: 'grid', style: 'margin-top:12px' }, ...[
-        ['Looked up', stats.looked_up], ['Profile matched', stats.matched + ' (' + pct(stats.match_rate) + ')'], ['Has any contact', stats.has_any_contact + ' (' + pct(stats.any_contact_rate) + ')'], ['Valid email', stats.with_valid_email + ' (' + pct(stats.valid_email_rate) + ')'], ['Personal email only', stats.personal_email_only],
+        ['Looked up', stats.looked_up], ['Profile matched', stats.matched + ' (' + pct(stats.match_rate) + ')'], ['Has any contact', stats.has_any_contact + ' (' + pct(stats.any_contact_rate) + ')'], ['Valid email', stats.with_valid_email + ' (' + pct(stats.valid_email_rate) + ')'], ['Email needs checking', stats.email_needs_checking], ['Personal email only', stats.personal_email_only],
         ['Direct phone', stats.with_direct_phone + ' (' + pct(stats.direct_phone_rate) + ')'], ['Company phone only', stats.company_phone_only], ['No phone at all', stats.no_phone_at_all],
         ['Wrong person (not saved)', stats.wrong_person], ['Needs review', stats.needs_review], ['Credits used', stats.credits_used], ['Credits per valid email', stats.credits_per_valid_email == null ? 'n/a' : stats.credits_per_valid_email]]
         .map(([l, v]) => el('div', { class: 'card' }, el('div', { class: 'stat' }, v), el('div', { class: 'mut' }, l)))),
-        el('div', { class: 'mut', style: 'margin-top:10px' }, 'Totals cover all leads in this campaign, including ones looked up earlier. "Profile matched" means RocketReach knows the person; "Has any contact" means there is an email or a phone. "Valid email" counts work emails only.'),
+        el('div', { class: 'mut', style: 'margin-top:10px' }, 'Totals cover all leads in this campaign, including ones looked up earlier. "Profile matched" means RocketReach knows the person; "Has any contact" means there is an email or a phone. "Valid email" counts verified emails at the lead\'s own company; "Email needs checking" is a verified one at another company or on a system address.'),
         el('div', { class: 'mut' }, '"Valid" is the provider\'s own check, not an independent test. Credits are counted by LeadDeck; compare with your provider dashboard.'));
       await loadRuns();
     }
@@ -650,6 +650,24 @@ const LD = (() => {
         el('div', { class: 'tscroll' }, el('table', {}, el('thead', {}, el('tr', {}, ...['Started', 'Tool', 'Status', 'Counts', 'First error'].map(h => el('th', {}, h)))), hist))));
     main.append(await myRocketReachCard());
     if (me.role === 'admin') {
+      const rcOut = el('div'), leadsIn = ch => new Set(ch.map(c => c.lead)).size, plural = n => n + ' lead' + (n === 1 ? '' : 's');
+      const rcApply = el('button', { hidden: true, onclick: () => busy(rcApply, async () => {
+        if (!confirm('Apply these changes? Every change is logged in the lead\'s timeline, and no email is deleted.')) return;
+        try { const d = await api('/api/contacts/recheck', { method: 'POST', json: { confirm: true } }); rcApply.hidden = true; msg(rcOut, plural(leadsIn(d.changes)) + ' updated.', true); }
+        catch (e) { msg(rcOut, e.message); }
+      }) }, 'Apply changes');
+      const rcPreview = el('button', { class: 'ghost', onclick: () => busy(rcPreview, async () => {
+        try {
+          const ch = (await api('/api/contacts/recheck')).changes; rcApply.hidden = !ch.length;
+          if (!ch.length) return msg(rcOut, 'Nothing to change: every lead already follows the current rules.', true);
+          rcOut.replaceChildren(el('div', { class: 'mut', style: 'margin:10px 0' }, plural(leadsIn(ch)) + ' would change. Nothing is saved until you click Apply changes.'),
+            tscroll(el('table', {}, el('thead', {}, el('tr', {}, ...['Lead', 'What', 'Now', 'After'].map(h => el('th', {}, h)))),
+              el('tbody', {}, ...ch.map(c => el('tr', {}, el('td', {}, c.name || 'Lead ' + c.lead), el('td', {}, c.field.replace(/_/g, ' ')), el('td', {}, String(c.old || '—')), el('td', {}, String(c.new || '—'))))))));
+        } catch (e) { msg(rcOut, e.message); }
+      }) }, 'Preview');
+      main.append(el('div', { class: 'card' }, el('h3', { style: 'margin-top:0' }, 'Re-check existing leads'),
+        el('div', { class: 'mut', style: 'margin:-4px 0 10px' }, 'Applies the current email rules to leads looked up earlier. Uses saved data only: no RocketReach lookups. Emails from your tools are never replaced.'),
+        el('div', { class: 'row' }, rcPreview, rcApply), rcOut));
       const e = el('input', { type: 'email', name: 'ld-new-user-email', autocomplete: 'off', placeholder: 'new user email' }), p = el('input', { type: 'password', name: 'ld-new-user-password', autocomplete: 'new-password', placeholder: 'password (8+ chars)' }), ub = el('div'), ulist = el('tbody');
       const loadUsers = async () => { try { const r = await api('/api/users'); ulist.replaceChildren(...r.users.map(u => el('tr', {}, el('td', {}, u.email), el('td', {}, u.role), el('td', { class: 'nw mut' }, (u.created_at || '').slice(0, 10))))); } catch (x) { msg(ub, x.message); } };
       const add = ev => busy(ev.currentTarget, async () => {
@@ -693,6 +711,7 @@ const LD = (() => {
     stage_change: d => (d.from ? (STAGE_LABEL[d.from] || d.from) + ' → ' : 'Created as ') + (STAGE_LABEL[d.to] || d.to) + (d.reason ? ' (' + d.reason + ')' : '') + (d.auto ? ' · automatic' : ''),
     note: d => 'Note: ' + (d.preview || ''), owner_change: d => 'Owner: ' + (d.to || 'unassigned'), task_created: d => 'Task added: ' + d.title + (d.due_at ? ' (due ' + d.due_at.slice(0, 10) + ')' : ''),
     task_done: d => 'Task done: ' + d.title, email_sent: () => 'Email sent', reply: () => 'Replied', bounce: () => 'Email bounced', unsubscribe: () => 'Unsubscribed',
+    contact_recheck: d => 'Contact details re-checked: ' + (d.changes || []).map(([f, a, b]) => f.replace(/_/g, ' ') + ' ' + (a || 'none') + ' → ' + (b || 'none')).join(', '),
   };
 
   function toast(text, ok = true) {
@@ -868,13 +887,13 @@ const LD = (() => {
       node.addEventListener('drop', e => { e.preventDefault(); e.stopPropagation(); node.classList.remove('over'); const [p0, from] = e.dataTransfer.getData('text/plain').split('|'); if (+p0) move(+p0, from, st); });
     }
     const cardsFor = (col, st) => (staleOnly.checked ? col.items.filter(it => it.stale) : col.items).map(it => card(it, st, col));
-    const more = col => col.count > col.items.length && !staleOnly.checked ? el('div', { class: 'mut', style: 'padding:6px' }, '+' + (col.count - col.items.length) + ' more (use search or filters)') : null;
+    const more = col => (staleOnly.checked ? col.stale : col.count) > col.items.length ? el('div', { class: 'mut', style: 'padding:6px' }, '+' + ((staleOnly.checked ? col.stale : col.count) - col.items.length) + ' more (use search or filters)') : null;
 
     async function load() {
-      const p = new URLSearchParams(); if (camp.value) p.set('campaign_id', camp.value); if (owner.value) p.set('owner', owner.value); if (tool.value) p.set('tool', tool.value); if (q.value.trim()) p.set('q', q.value.trim());
+      const p = new URLSearchParams(); if (camp.value) p.set('campaign_id', camp.value); if (owner.value) p.set('owner', owner.value); if (tool.value) p.set('tool', tool.value); if (q.value.trim()) p.set('q', q.value.trim()); if (staleOnly.checked) p.set('idle', '1');
       let d; try { d = await api('/api/crm/board?' + p); } catch (e) { toast(e.message, false); return; }
       const S = d.summary || {}, total = d.stages.reduce((n, k) => n + d.columns[k].count, 0);
-      const nStale = Object.values(d.columns).reduce((n, c) => n + (c.stale || 0), 0);
+      const nStale = S.idle || 0;
       const tile = (l, v, s, tone) => el('div', { class: 'cst' + (tone ? ' ' + tone : '') }, el('div', { class: 'kl' }, l), el('div', { class: 'kv' }, nf(v)), el('div', { class: 'ks' }, s));
       stats.replaceChildren(tile('Open leads', S.open, 'in the pipeline now'), tile('Ready to contact', S.ready, 'verified work email, not contacted', S.ready ? 'go' : ''),
         tile('In conversation', S.in_conversation, 'replied · interested · meeting'), tile('Won this month', S.won_this_month, nf(S.closed) + ' closed in total'),
@@ -914,7 +933,7 @@ const LD = (() => {
         el('div', {}, el('h1', {}, 'CRM'), el('div', { class: 'sub', style: 'margin-bottom:0' }, 'Every lead you are working, by stage. Drag a card, or use ⋯ to move it. Click a card for details.')),
         el('a', { class: 'btn ghost', href: '/leads' }, '+ Add leads')),
       stats,
-      el('div', { class: 'card toolbar' }, el('div', { class: 'row' }, camp, tool, owner, qBox, el('label', { class: 'mut', title: 'Leads with no activity for several days in a stage where someone should be acting' }, staleOnly, ' Idle only'), el('button', { class: 'ghost', onclick: load }, 'Refresh'), info)), boardBox);
+      el('div', { class: 'card toolbar' }, el('div', { class: 'row' }, camp, tool, owner, qBox, el('label', { class: 'mut', title: 'Idle = no activity for 7 days (2 days for Replied) in a stage where someone should act: Ready, Contacted, Replied, Interested or Meeting' }, staleOnly, ' Idle only'), el('button', { class: 'ghost', onclick: load }, 'Refresh'), info)), boardBox);
     await load();
   }
 
@@ -1029,7 +1048,7 @@ const LD = (() => {
           el('td', {}, el('div', { class: 'cv' }, el('b', {}, pc(s.phone_rate)), el('span', { class: 'mut' }, nf(s.has_phone ?? s.with_phone) + ' leads'), top('phone_rate', s.phone_rate)), meter(s.phone_rate)),
           el('td', {}, el('div', { class: 'cv' }, el('b', {}, pc(s.enriched_rate ?? 0)), el('span', { class: 'mut' }, nf(s.enriched || 0) + ' leads'), top('enriched_rate', s.enriched_rate || 0)), meter(s.enriched_rate)),
           el('td', {}, el('div', { class: 'cv' }, ringFor(Math.round(s.avg_score), 'sm'), top('avg_score', s.avg_score)))))))),
-        el('div', { class: 'mut', style: 'margin-top:10px;font-size:13px' }, 'Has email counts any email (from the tool or from enrichment); Verified work email means RocketReach checked it and it is not a personal address such as Gmail. Click a heading to rank the tools by it. A lead found by two tools counts for both.'));
+        el('div', { class: 'mut', style: 'margin-top:10px;font-size:13px' }, 'Has email counts any email (from the tool or from enrichment); Verified work email means RocketReach checked it and it is at the lead’s own company. Click a heading to rank the tools by it. A lead found by two tools counts for both.'));
     }
     draw(); return wrap;
   }
@@ -1082,7 +1101,7 @@ const LD = (() => {
         sec('Headline numbers', 'Arrows compare the last ' + days + ' days with the ' + days + ' days before'),
         el('div', { class: 'kpis k4' },
           kpi2({ label: 'New leads', value: cur.leads_added, sub: nf(L.total) + ' leads in total', dl: delta(cur.leads_added, prev.leads_added, { days }), sp: spark(L.by_day.map(r => r.added)) }),
-          kpi2({ label: 'Has email', value: pc(L.has_email_rate), sub: nf(L.has_email) + ' of ' + nf(L.total) + ' · ' + nf(L.valid_email) + ' verified work' + (L.personal_email_only ? ', ' + nf(L.personal_email_only) + ' personal only' : ''), bar: L.has_email_rate, hint: 'Leads with any email, from the tool or from enrichment. Verified work = RocketReach checked it as valid and it is not a personal address such as Gmail.' }),
+          kpi2({ label: 'Has email', value: pc(L.has_email_rate), sub: nf(L.has_email) + ' of ' + nf(L.total) + ' · ' + nf(L.valid_email) + ' verified work' + (L.email_needs_checking ? ', ' + nf(L.email_needs_checking) + ' need checking' : '') + (L.personal_email_only ? ', ' + nf(L.personal_email_only) + ' personal only' : ''), bar: L.has_email_rate, hint: 'Leads with any email, from the tool or from enrichment. Verified work = RocketReach checked it as valid and it is at the lead’s own company. Need checking = valid, but at another company or on a system address.' }),
           kpi2({ label: 'Has phone', value: pc(L.has_phone_rate), sub: nf(L.has_phone) + ' of ' + nf(L.total) + ' leads', bar: L.has_phone_rate }),
           kpi2({ label: 'Meetings booked', value: cur.meetings_booked, sub: nf(C.events_in_period) + ' CRM updates', dl: delta(cur.meetings_booked, prev.meetings_booked, { days }) }),
           kpi2({ label: 'Credits used', value: cur.credits, sub: nf(cur.lookups) + ' lookups', dl: delta(cur.credits, prev.credits, { days, good: 'none' }), sp: spark(E.by_day.map(r => r.credits)) }),
@@ -1094,7 +1113,7 @@ const LD = (() => {
         sec('Pipeline and reachability'),
         el('div', { class: 'grid2' },
           el('div', { class: 'card' }, el('h2', {}, 'Pipeline funnel'), el('div', { class: 'mut', style: 'margin:-6px 0 12px' }, 'Leads that ever reached each stage. The % is the share that moved on from the stage before; the biggest drop after enrichment is marked in red.'), funnel, ended,
-            C.stale ? el('div', { class: 'msg warn', style: 'margin-top:14px' }, nf(C.stale) + (C.stale === 1 ? ' lead has' : ' leads have') + ' had no activity for too long. ', el('a', { class: 'lnk', href: '/pipeline' }, 'Open the CRM board')) : null),
+            C.stale ? el('div', { class: 'msg warn', style: 'margin-top:14px' }, nf(C.stale) + (C.stale === 1 ? ' lead has' : ' leads have') + ' had no activity for 7 days or more (2 for Replied). ', el('a', { class: 'lnk', href: '/pipeline' }, 'Open the CRM board')) : null),
           el('div', { class: 'card' }, el('h2', {}, 'Contact quality'), el('div', { class: 'mut', style: 'margin:-6px 0 14px' }, 'How reachable your leads are. It does not measure fit.'), qt ? seg : el('div', { class: 'empty' }, 'No leads yet.'),
             el('div', { class: 'leg' }, ...qs.map(([k, l, n]) => el('div', {}, el('i', { class: 'sw q-' + k }), el('span', {}, l), el('b', {}, nf(n)), el('span', { class: 'mut' }, qt ? pc(Math.round(1000 * n / qt) / 10) : '')))),
             el('div', { class: 'mut', style: 'margin-top:12px;font-size:13px' }, 'High: a verified work email or a verified direct phone (score 50+). Medium: 20–49. Low: under 20.'))),

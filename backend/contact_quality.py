@@ -182,7 +182,8 @@ def assess(lead: dict) -> dict:
     emails, hidden_emails               all usable addresses, main first / personal ones that look like another person's
     phone, phones, company_phone        direct numbers (main first) / the employer's switchboard
     verified_work_email                 a verified address at the lead's own company (needed for High and Ready)
-    valid_email_kind                    "work": some verified address that is not personal; "personal": only personal ones; ""
+    valid_email_kind                    what the verified addresses are worth: "work" when one is at the company; else "check" when one
+                                        is on a system subdomain or at another company; else "personal"; "" when none is verified
     score, quality, ready, reasons      see contact_score() and review_reasons()"""
     name, company, site = lead.get("full_name"), lead.get("company_name"), lead.get("company_website")
     points = lead.get("points") or []
@@ -219,7 +220,8 @@ def assess(lead: dict) -> dict:
          "emails": emails, "hidden_emails": hidden, "personal_email": next((c["value"] for c in emails if kind_of(c) == "personal"), ""),
          "phone": phones[0]["value"] if phones else "", "phones": phones, "company_phone": office[0] if office else "", "company_website": site,
          "verified_work_email": any(kind_of(c) == "work" for c in valid),
-         "valid_email_kind": "" if not valid else "personal" if all(kind_of(c) == "personal" for c in valid) else "work"}
+         "valid_email_kind": next((k for k, kinds in (("work", {"work"}), ("check", {"system", "mismatch"}), ("personal", {"personal"}))
+                                   if kinds & {kind_of(c) for c in valid}), "")}
     a["verified_phone"] = any(c["verification"] == "valid" and classify_phone(c["value"])[0] == "valid" for c in phones)
     a["score"], a["quality"] = contact_score(a, lead)
     a["ready"] = a["verified_work_email"] and not lead.get("do_not_contact") and lead.get("lookup_status") != "mismatch"
@@ -277,7 +279,8 @@ def summarize(leads: list[dict]) -> dict:
     not_found / wrong_person / errors   the latest lookup found nobody / somebody else (not saved) / failed
     has_any_contact      a usable email, a direct phone or a company phone
     has_email            a usable email of their own: from a tool or RocketReach, not marked invalid, not another person's
-    work_email_valid     a verified email that is not personal (one away from the company counts here, and is in needs_review)
+    work_email_valid     a verified email at the lead's own company
+    email_needs_checking no such email, but a verified one on a system subdomain or at another company
     personal_email_only  a verified email, but only personal ones
     direct_phone         a phone number of their own
     company_phone_only   only the employer's number
@@ -286,7 +289,7 @@ def summarize(leads: list[dict]) -> dict:
     needs_review         has a Needs Review reason
     high / medium / low  contact quality, see contact_score()"""
     out = dict.fromkeys(("leads", "looked_up", "profile_matched", "not_found", "wrong_person", "errors", "has_any_contact", "has_email", "work_email_valid",
-                         "personal_email_only", "direct_phone", "company_phone_only", "no_phone", "no_contact", "needs_review", "high", "medium", "low"), 0)
+                         "email_needs_checking", "personal_email_only", "direct_phone", "company_phone_only", "no_phone", "no_contact", "needs_review", "high", "medium", "low"), 0)
     for lead in leads:
         a, st = lead.get("contact") or assess(lead), lead.get("lookup_status")
         out["leads"] += 1
@@ -298,6 +301,7 @@ def summarize(leads: list[dict]) -> dict:
         out["no_contact"] += not contact
         out["has_email"] += bool(a["email"])
         out["work_email_valid"] += a["valid_email_kind"] == "work"
+        out["email_needs_checking"] += a["valid_email_kind"] == "check"
         out["personal_email_only"] += a["valid_email_kind"] == "personal"
         out["direct_phone"] += bool(a["phone"])
         out["company_phone_only"] += bool(a["company_phone"] and not a["phone"])
@@ -321,7 +325,7 @@ def load(db: Database, ids=None) -> dict[int, dict]:
     leads = {r["id"]: {**r, "points": [], "tools": set(), "lookup_status": None, "lookup_note": None, "tool_emails": set()} for r in db.query(
         "SELECT p.id, p.full_name, p.email, p.phone, p.lead_type, p.location, p.do_not_contact, c.name AS company_name, "
         f"COALESCE(NULLIF(c.website,''), c.domain) AS company_website FROM people p LEFT JOIN companies c ON c.id = p.company_id WHERE 1=1{only('p.id')}")}
-    for c in db.query("SELECT person_id, kind, value, verification, provider_grade, line_type, is_primary, found_at FROM contact_points "
+    for c in db.query("SELECT id, person_id, kind, value, verification, provider_grade, line_type, is_primary, found_at FROM contact_points "
                       f"WHERE 1=1{only('person_id')} ORDER BY person_id, is_primary DESC, id"):
         if c["person_id"] in leads:
             leads[c["person_id"]]["points"].append(c)

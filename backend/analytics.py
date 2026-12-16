@@ -76,23 +76,11 @@ def _funnel(db: Database) -> list[dict]:
     return out
 
 
-def _stale(db: Database) -> int:
-    ph = ",".join("?" * len(crm.STALE_DAYS))
-    rows = db.query(f"SELECT cl.stage, cl.stage_changed_at, (SELECT MAX(e.created_at) FROM lead_events e WHERE e.person_id=cl.person_id) AS last_event "
-                    f"FROM crm_leads cl WHERE cl.stage IN ({ph})", tuple(crm.STALE_DAYS))
-    n = 0
-    for r in rows:
-        idle = crm._days_since(r["last_event"] or r["stage_changed_at"])
-        if idle is not None and idle >= crm.STALE_DAYS[r["stage"]]:
-            n += 1
-    return n
-
-
 def _valid_emails_found(people: dict, start: str, end: str = "9999") -> int:
-    """Leads whose first verified email that is not personal was found in [start, end)."""
+    """Leads with a verified email at their own company that was found in [start, end)."""
     return sum(1 for x in people.values() if any(
         c["verification"] == "valid" and start <= (c["found_at"] or "") < end
-        and CQ.classify_email(c["value"], x["company_name"], x["company_website"], c["line_type"]) != "personal"
+        and CQ.classify_email(c["value"], x["company_name"], x["company_website"], c["line_type"]) == "work"
         for c in x["contact"]["emails"] if not c.get("from_tool")))
 
 
@@ -111,7 +99,7 @@ def _period(db: Database, people: dict, start: str, end: str) -> dict:
         "leads_added": _n(db, "SELECT COUNT(*) AS n FROM people WHERE first_seen >= ? AND first_seen < ?", rng),
         "lookups": looked, "credits": credits, "valid_emails_found": valid, "match_rate": _pct(matched, looked),
         "credits_per_valid_email": round(credits / valid, 2) if valid else None,
-        "crm_events": _n(db, "SELECT COUNT(*) AS n FROM lead_events WHERE created_at >= ? AND created_at < ?", rng),
+        "crm_events": _n(db, f"SELECT COUNT(*) AS n FROM lead_events e WHERE created_at >= ? AND created_at < ? AND {crm.IS_ACTIVITY}", rng),
         "meetings_booked": meetings,
         "tasks_done": _n(db, "SELECT COUNT(*) AS n FROM tasks WHERE done_at >= ? AND done_at < ?", rng),
     }
@@ -132,7 +120,7 @@ def overview(db: Database, days: int = DEFAULT_DAYS, now: datetime | None = None
         "total": total,
         "in_campaigns": _n(db, "SELECT COUNT(DISTINCT person_id) AS n FROM campaign_leads"),
         "valid_email": t["work_email_valid"], "with_phone": t["direct_phone"], "has_phone": t["direct_phone"],
-        **{k: t[k] for k in ("has_email", "personal_email_only", "company_phone_only", "has_any_contact", "no_contact", "needs_review")},
+        **{k: t[k] for k in ("has_email", "email_needs_checking", "personal_email_only", "company_phone_only", "has_any_contact", "no_contact", "needs_review")},
         "do_not_contact": _n(db, "SELECT COUNT(*) AS n FROM people WHERE do_not_contact=1"),
         "added_in_period": _n(db, "SELECT COUNT(*) AS n FROM people WHERE first_seen >= ?", (since,)),
     }
@@ -158,7 +146,7 @@ def overview(db: Database, days: int = DEFAULT_DAYS, now: datetime | None = None
     }
 
     # ---- CRM activity, tasks, owners
-    ev = {r["type"]: r["n"] for r in db.query("SELECT type, COUNT(*) AS n FROM lead_events WHERE created_at >= ? GROUP BY type", (since,))}
+    ev = {r["type"]: r["n"] for r in db.query(f"SELECT type, COUNT(*) AS n FROM lead_events e WHERE created_at >= ? AND {crm.IS_ACTIVITY} GROUP BY type", (since,))}
     today_s = today.isoformat()
     try:   # "overdue" uses the viewer's own date, the same rule as the Tasks page
         if local_today:
@@ -176,9 +164,9 @@ def overview(db: Database, days: int = DEFAULT_DAYS, now: datetime | None = None
                     if '"to": "meeting"' in (r["detail"] or "")])
     crm_block = {
         "events_in_period": sum(ev.values()), "stage_changes": ev.get("stage_change", 0), "notes": ev.get("note", 0),
-        "meetings_booked": meetings, "stale": _stale(db),
+        "meetings_booked": meetings, "stale": len(crm.idle_leads(db)),
         "owners": [{"owner": o["owner"] or None, "leads": o["leads"], "open_tasks": open_by.get(o["owner"], 0)} for o in owners],
-        "activity_by_day": _day_series(db.query("SELECT substr(created_at,1,10) AS d, COUNT(*) AS events FROM lead_events WHERE substr(created_at,1,10) >= ? "
+        "activity_by_day": _day_series(db.query(f"SELECT substr(created_at,1,10) AS d, COUNT(*) AS events FROM lead_events e WHERE substr(created_at,1,10) >= ? AND {crm.IS_ACTIVITY} "
                                                 "GROUP BY substr(created_at,1,10)", (day_cut,)), days, today, ("events",)),
     }
 

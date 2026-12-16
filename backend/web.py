@@ -218,6 +218,18 @@ def create_app(settings: Settings | None = None, db: Database | None = None, htt
             return jsonify(error=str(e)), 400
         return jsonify(id=uid), 201
 
+    @app.get("/api/contacts/recheck")
+    @admin_required
+    def recheck_preview():
+        return jsonify(changes=E.recheck_contacts(db), applied=False)
+
+    @app.post("/api/contacts/recheck")
+    @admin_required
+    def recheck_apply():
+        if (request.get_json(silent=True) or {}).get("confirm") is not True:
+            return jsonify(error="confirm must be true: review the preview first"), 400
+        return jsonify(changes=E.recheck_contacts(db, apply=True, actor=current_user()["email"]), applied=True)
+
     from backend import rocketreach_routes
     rr = rocketreach_routes.register(app, db, settings, provider, login_required, admin_required, current_user)
 

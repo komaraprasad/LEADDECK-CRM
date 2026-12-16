@@ -8,8 +8,11 @@ from backend.db import Database, now_iso
 STAGES = ["new", "enriched", "ready", "contacted", "replied", "interested", "meeting", "won", "lost", "not_a_fit"]
 LABELS = {"new": "New", "enriched": "Enriched", "ready": "Ready to contact", "contacted": "Contacted", "replied": "Replied",
           "interested": "Interested", "meeting": "Meeting booked", "won": "Won", "lost": "Lost", "not_a_fit": "Not a fit"}
-# Days without any activity before a lead is flagged as stale on the board (Pipedrive-style "rotting"); only stages where someone should be acting.
-STALE_DAYS = {"ready": 7, "contacted": 7, "replied": 2, "interested": 7, "meeting": 7}
+# Idle: no activity for this many days, in a stage where someone should be acting. New, Enriched and closed leads are never idle.
+IDLE_DAYS, IDLE_DAYS_REPLIED = 7, 2   # somebody who replied is waiting for an answer
+STALE_DAYS = {"ready": IDLE_DAYS, "contacted": IDLE_DAYS, "replied": IDLE_DAYS_REPLIED, "interested": IDLE_DAYS, "meeting": IDLE_DAYS}
+RECHECK = "contact_recheck"                # LeadDeck's own correction of stored contact details: logged, but nobody's activity
+IS_ACTIVITY = f"e.type <> '{RECHECK}'"     # for queries on lead_events e
 PIPELINE = STAGES[:7]                      # forward-moving part; won/lost/not_a_fit are terminal
 CONTACTED_PLUS = {"contacted", "replied", "interested", "meeting", "won"}
 NEEDS_REASON = {"lost", "not_a_fit"}
@@ -246,8 +249,23 @@ def _days_since(ts: str | None, now: datetime | None = None) -> int | None:
     return max(0, ((now or datetime.now(timezone.utc)) - t).days)
 
 
+def idle_leads(db: Database, where: str = "1=1", params=()) -> dict[int, int]:
+    """{person_id: days idle} for every idle lead. The one definition: CRM board, "Idle only", "Needs attention" and Analytics."""
+    out = {}
+    for r in db.query("SELECT c.person_id, c.stage, c.stage_changed_at, "
+                      f"(SELECT MAX(e.created_at) FROM lead_events e WHERE e.person_id = c.person_id AND {IS_ACTIVITY}) AS last_activity "
+                      "FROM crm_leads c JOIN people p ON p.id = c.person_id LEFT JOIN companies co ON co.id = p.company_id "
+                      f"WHERE {where} AND c.stage IN ({','.join('?' * len(STALE_DAYS))})", [*params, *STALE_DAYS]):
+        days = _days_since(r["last_activity"] or r["stage_changed_at"])
+        if days is not None and days >= STALE_DAYS[r["stage"]]:
+            out[r["person_id"]] = days
+    return out
+
+
 def board(db: Database, campaign_id: int | None = None, owner: str | None = None, q: str | None = None, per_stage: int = 50,
-          tool: str | None = None) -> dict:
+          tool: str | None = None, idle_only: bool = False) -> dict:
+    """Leads by stage, the newest `per_stage` of each. Counts (also `stale`, the idle ones) always cover every matching lead;
+    idle_only lists just the idle ones."""
     w, p = ["1=1"], []
     if tool:
         w.append("c.person_id IN (SELECT person_id FROM lead_sources WHERE tool=? AND person_id IS NOT NULL)"); p.append(tool)
@@ -264,20 +282,22 @@ def board(db: Database, campaign_id: int | None = None, owner: str | None = None
     where = " AND ".join(w)
     base = ("FROM crm_leads c JOIN people p ON p.id = c.person_id LEFT JOIN companies co ON co.id = p.company_id "
             f"WHERE {where}")
-    cols = {}
+    cols, idle = {}, idle_leads(db, where, p)
+    only = f" AND c.person_id IN ({CQ.id_list(idle)})" if idle_only else ""
+    idle_by_stage = {r["stage"]: r["n"] for r in db.query(f"SELECT stage, COUNT(*) AS n FROM crm_leads WHERE person_id IN ({CQ.id_list(idle)}) GROUP BY stage")}
     for st in STAGES:
         total = db.one(f"SELECT COUNT(*) AS n {base} AND c.stage=?", p + [st])["n"]
         items = db.query(
             "SELECT p.id AS person_id, p.full_name, p.linkedin_url, p.title, p.do_not_contact, co.name AS company_name, p.email, p.lead_type, c.owner_email, c.next_action_at, c.stage_changed_at, "
             "(SELECT ei.status FROM enrichment_items ei WHERE ei.person_id = p.id ORDER BY ei.id DESC LIMIT 1) AS enrich_status, "
             "(SELECT COUNT(*) FROM tasks t WHERE t.person_id = p.id AND t.done_at IS NULL) AS open_tasks, "
-            "(SELECT MAX(e.created_at) FROM lead_events e WHERE e.person_id = p.id) AS last_activity "
-            f"{base} AND c.stage=? ORDER BY c.stage_changed_at DESC, p.id DESC LIMIT {int(per_stage)}", p + [st])
+            "(SELECT MAX(e.created_at) FROM lead_events e WHERE e.person_id = p.id AND " + IS_ACTIVITY + ") AS last_activity "
+            f"{base} AND c.stage=?{only} ORDER BY c.stage_changed_at DESC, p.id DESC LIMIT {int(per_stage)}", p + [st])
         for it in items:
             it["idle_days"] = _days_since(it.get("last_activity") or it.get("stage_changed_at"))
-            it["stale"] = bool(st in STALE_DAYS and it["idle_days"] is not None and it["idle_days"] >= STALE_DAYS[st])
+            it["stale"] = it["person_id"] in idle
         cols[st] = {"label": LABELS[st], "count": total, "items": items, "stale_after_days": STALE_DAYS.get(st),
-                    "stale": sum(1 for it in items if it["stale"])}
+                    "stale": idle_by_stage.get(st, 0)}
     ids = [it["person_id"] for c in cols.values() for it in c["items"]]
     leads, rejected = CQ.load(db, ids), rejected_ids(db, ids)
     for c in cols.values():
@@ -293,7 +313,7 @@ def board(db: Database, campaign_id: int | None = None, owner: str | None = None
         if '"to": "won"' in (e["detail"] or ""):
             won += 1
     n = lambda *ks: sum(cols[k]["count"] for k in ks)
-    summary = {"open": n(*PIPELINE), "ready": n("ready"), "in_conversation": n("replied", "interested", "meeting"),
+    summary = {"idle": len(idle), "open": n(*PIPELINE), "ready": n("ready"), "in_conversation": n("replied", "interested", "meeting"),
                "won_this_month": won, "closed": n("won", "lost", "not_a_fit")}
     return {"stages": STAGES, "columns": cols, "summary": summary}
 
