@@ -239,11 +239,11 @@ const LD = (() => {
           el('div', { class: 'mut' }, 'Sign in to rocketreach.co in this browser, keep that tab open, then check again.'),
           el('div', { class: 'row' }, el('a', { class: 'btn', href: 'https://rocketreach.co/login', target: '_blank', rel: 'noopener' }, 'Open RocketReach'), again('Check again'), when)];
       } else if (state === 'unknown') {
-        const why = x && x.rr_reason === 'no-tab' ? 'No RocketReach tab is open in this browser, so the login could not be confirmed. Open rocketreach.co in a tab, then retry.'
-          : x ? 'The check did not finish (error or time limit). This does not mean you are signed out.' : 'The extension did not answer. Refresh this page, then retry.';
+        const why = x && x.rr_reason === 'no-tab' ? 'No RocketReach tab is open in this browser, so the login could not be confirmed. Log in to RocketReach, keep that tab open, then click Retry.'
+          : x ? 'RocketReach did not give a clear answer. Log in to RocketReach, keep that tab open, then click Retry. If you are already logged in, refresh the RocketReach tab first.' : 'The extension did not answer. Refresh this page, then retry.';
         kids = [el('div', {}, el('span', { class: 'ok-text' }, x ? 'Extension connected ✓' : ''), x ? ' · ' : '', el('b', {}, 'Could not check RocketReach')),
           el('div', { class: 'mut' }, why),
-          el('div', { class: 'row' }, x && x.rr_reason === 'no-tab' ? el('a', { class: 'btn ghost', href: 'https://rocketreach.co/', target: '_blank', rel: 'noopener' }, 'Open RocketReach') : null, again('Retry'), when)];
+          el('div', { class: 'row' }, x ? rrLink() : null, again('Retry'), when)];
       } else if (state === 'ready') {
         node.className = 'rrnote ok';
         kids = [el('div', { class: 'row' }, el('span', { class: 'rrst ok' }, el('span', { class: 'dot' }), 'RocketReach connected'), el('span', { class: 'mut' }, 'Lookups use your RocketReach login in this browser; no Person Exports.'), again('Check again'), when)];
