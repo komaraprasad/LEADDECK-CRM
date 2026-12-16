@@ -18,7 +18,7 @@ LeadDeck pulls each tool's data, de-duplicates people across tools, enriches con
 | **Tasks** | Follow-ups by Overdue / Today / Upcoming / Done |
 | **Analytics** | Lead flow, contact coverage, pipeline funnel, per-tool comparison, enrichment results, lead types, top companies and locations |
 
-The Excel export has a sheet per tool with that tool's own columns (built from each tool's original export), an All Leads sheet, a Jobs sheet for JobHarvest, and a Summary. **Needs Review** gives the reason when the latest lookup lists a different employer than ours.
+The Excel export has a sheet per tool with that tool's own columns (built from each tool's original export), an All Leads sheet, a Jobs sheet for JobHarvest, and a Summary. **Needs Review** gives the reason when the latest lookup lists a different employer than ours, or when the main email is not on the company's domain.
 
 ## How data flows
 
@@ -104,7 +104,8 @@ On the Sync page, **My RocketReach** lets each user choose how Run enrichment lo
   people up in your browser with your own RocketReach login, using the same calls as RocketReach's "Get Contact
   Info" (premium lookups: no Person Exports on unlimited plans). It sends RocketReach's profiles back and LeadDeck saves
   them with the same parser as the API. It starts at most 25 new lookups a minute, RocketReach's own website limit,
-  and stops on a login page or a bot check. Each run's note records the Person Exports before and after, and where
+  and stops on a login page or a bot check. Each run works in its own background
+  RocketReach tab, saves people as they are found, and retries once in a new tab if that tab stops answering. Each run's note records the Person Exports before and after, and where
   the time went.
   No RocketReach password or session reaches the server. The extension is a generic engine: every job carries the lookup recipe (`ENGINE` in
   `backend/rocketreach_routes.py`: RocketReach paths, request body, field names, speed), so most changes reach every user

@@ -449,10 +449,15 @@ def export_rows(db: Database, filters: dict | None = None, ids: list[int] | None
         rows = db.query(f"{_SELECT} WHERE {where} ORDER BY p.last_seen DESC, p.id DESC LIMIT {MAX_EXPORT}", params)
     # the latest lookup decides, as in the campaign's "Needs review" count: an older doubt that a newer lookup cleared is gone
     review: dict[int, str] = {}
+    matched: set[int] = set()
     if rows:
         ph = ",".join("?" for _ in rows)
         for i in db.query(f"SELECT person_id, status, match_note FROM enrichment_items WHERE person_id IN ({ph}) ORDER BY id", [r["id"] for r in rows]):
             review[i["person_id"]] = (i["match_note"] or "") if i["status"] == "matched" else ""
+            (matched.add if i["status"] == "matched" else matched.discard)(i["person_id"])
+    from backend.enrich import email_doubts   # enrich imports this module
+    for pid, why in email_doubts(db, sorted(matched)).items():
+        review[pid] = "; ".join(x for x in (review[pid], why) if x)
     for r in _attach_tools(db, rows):
         r["needs_review"] = review.get(r["id"], "")
         r["tools"] = ", ".join(r["tools"])

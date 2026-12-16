@@ -396,8 +396,8 @@ def test_check_identity_rules():
 
 def test_mismatch_is_charged_not_saved_and_reported(db):
     a, b, c3 = mkperson(db, "Anita Sampleton", "u1", "Examplotel"), mkperson(db, "Real Person", "u2", "Acme"), mkperson(db, "Job Changer", "u3", "Acme")
-    prov = FakeProvider({a: prof_for("Priya Sharma", "Examplotel", "wrong@x.com"), b: prof_for("Real Person", "Acme", "ok@x.com"),
-                         c3: prof_for("Job Changer", "NewCo", "jc@x.com")})
+    prov = FakeProvider({a: prof_for("Priya Sharma", "Examplotel", "wrong@x.com"), b: prof_for("Real Person", "Acme", "ok@acme.com"),
+                         c3: prof_for("Job Changer", "NewCo", "jc@acme.com")})
     camp = mkcamp(db, [a, b, c3])
     run = E.run_enrichment(db, prov, camp, 10, 10)
     assert run["matched"] == 2 and run["errors"] == 1 and run["credits_used"] == 3 and "different person" in run["note"]
@@ -851,7 +851,7 @@ def test_exports_say_who_needs_review_and_why(db):
     same, moved, wrong, new = (mkperson(db, n, u, "Acme") for n, u in (("Same Job", "u1"), ("Job Changer", "u2"), ("Wrong Person", "u3"), ("Not Looked", "u4")))
     db.insert("lead_sources", {"person_id": moved, "tool": "jobharvest", "kind": "person", "source_key": "k9"})
     camp = mkcamp(db, [same, moved, wrong, new])
-    E.run_enrichment(db, FakeProvider({same: prof_for("Same Job", "Acme"), moved: prof_for("Job Changer", "NewCo"), wrong: prof_for("Priya Sharma", "Acme")}), camp, 10, 10)
+    E.run_enrichment(db, FakeProvider({same: prof_for("Same Job", "Acme", "s@acme.com"), moved: prof_for("Job Changer", "NewCo", "j@acme.com"), wrong: prof_for("Priya Sharma", "Acme")}), camp, 10, 10)
     rows = export_rows(db, ids=[same, moved, wrong, new])
     got = {r["full_name"]: r["needs_review"] for r in rows}
     assert "provider lists NewCo" in got.pop("Job Changer") and set(got.values()) == {""}
@@ -866,3 +866,32 @@ def test_exports_say_who_needs_review_and_why(db):
     db.insert("enrichment_items", {"run_id": run, "person_id": moved, "provider": "fake", "status": "matched"})   # a later lookup agrees
     assert export_rows(db, ids=[moved])[0]["needs_review"] == ""
     assert export_rows(db, ids=[]) == []
+
+
+def test_domain_fits_company():
+    fits = lambda d, name, site="": E._domain_fits(d, site, name)
+    for d, name, site in (("acme.com", "Acme", "acme.com"), ("mail.acme.com", "Other", "acme.com"), ("examplo.net", "EXAMPLO GmbH", "examplo.ai"),
+                          ("sampletonsolution.com", "Sampleton Solutions", "sampleton.co.in"), ("tcs.com", "Tata Consultancy Services", ""),
+                          ("theknowledgemakers.com", "Knowledge Makers Private Limited", ""), ("sample-cx.com", "SampleCX", ""), ("yahoo.com", "Yahoo", ""),
+                          ("anything.com", "", ""), ("anything.com", None, "")):
+        assert fits(d, name, site), (d, name)
+    for d, name, site in (("fb.com", "Examplo AI", ""), ("capgemini.com", "IBM", "ibm.com"), ("othertech.com", "Sampleton Technologies", ""), ("gmail.com", "Acme", "")):
+        assert not fits(d, name, site), (d, name)
+
+
+def test_main_email_away_from_the_company_needs_review(db):
+    from backend.leads import export_rows
+    a, b, c, d, e = (mkperson(db, n, u, "Acme") for n, u in (("Good One", "u1"), ("Else Where", "u2"), ("Home Mail", "u3"), ("Job Seeker", "u4"), ("Both Doubts", "u5")))
+    db.execute("UPDATE people SET lead_type='employer_contact' WHERE id<>?", (d,))
+    db.execute("UPDATE people SET lead_type='candidate' WHERE id=?", (d,))
+    camp = mkcamp(db, [a, b, c, d, e])
+    assert not any(r["needs_review"] for r in export_rows(db, ids=[a, b, c, d, e]))       # nothing looked up yet
+    E.run_enrichment(db, FakeProvider({a: prof_for("Good One", "Acme", "g@acme.com"), b: prof_for("Else Where", "Acme", "e@fb.com"),
+                                       c: prof_for("Home Mail", "Acme", "h@gmail.com"), d: prof_for("Job Seeker", "Acme", "s@gmail.com"),
+                                       e: prof_for("Both Doubts", "NewCo", "b@newco.com")}), camp, 10, 10)
+    got = {r["id"]: r["needs_review"] for r in export_rows(db, ids=[a, b, c, d, e])}
+    assert got[a] == "" and got[d] == ""                                                  # a personal mailbox is normal for a candidate
+    assert got[b] == "main email is at fb.com, which does not look like Acme: check before using"
+    assert got[c] == "main email is a personal address (gmail.com)"
+    assert "provider lists NewCo" in got[e] and "; main email is at newco.com" in got[e]
+    assert E.campaign_stats(db, camp)["needs_review"] == 3                                # the campaign screen counts the same leads

@@ -43,7 +43,10 @@ async function api(path, body) {
   if (!c.url || !c.token) throw new Error('not connected: open LeadDeck in this browser');
   const r = await withTimeout(fetch(c.url + path, {method: 'POST', headers: {'content-type': 'application/json', 'X-LeadDeck-Token': c.token, 'X-LeadDeck-Ext-Version': VERSION},
     body: JSON.stringify(body || {})}), 60000, 'LeadDeck');
-  if (r.status === 401) { await chrome.storage.local.remove(['token']); throw new Error('disconnected from LeadDeck: open LeadDeck to reconnect'); }
+  if (r.status === 401) {   // forget the refused token only: a page may have handed over a newer one meanwhile
+    if ((await chrome.storage.local.get(['token'])).token === c.token) await chrome.storage.local.remove(['token']);
+    throw new Error('disconnected from LeadDeck: open LeadDeck to reconnect');
+  }
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(d.error || ('LeadDeck error ' + r.status));
   return d;
@@ -89,18 +92,20 @@ async function pull() {
   finally { clearInterval(keepAlive); busy = false; }
 }
 
-async function rocketReachTab(E) {
-  const open = await chrome.tabs.query({url: E.origin + '/*'});
-  if (open.length) return {id: open[0].id, created: false};
+// Every run works in its own new RocketReach tab. Browsers slow down or freeze tabs that stay in the background, so a
+// tab the user opened earlier can hang; for the same reason a long run moves to a new tab every few minutes.
+const TAB_MAX_MS = 240000;
+async function openTab(E) {
   const t = await chrome.tabs.create({url: E.origin + E.start_page, active: false});
   await new Promise(res => {
     const done = (id, info) => { if (id === t.id && info.status === 'complete') { chrome.tabs.onUpdated.removeListener(done); res(); } };
     chrome.tabs.onUpdated.addListener(done); setTimeout(res, 20000);
   });
-  return {id: t.id, created: true};
+  await chrome.tabs.update(t.id, {autoDiscardable: false}).catch(() => {});
+  return {id: t.id, at: Date.now()};
 }
-async function inTab(tabId, func, arg) {
-  const [r] = await withTimeout(chrome.scripting.executeScript({target: {tabId}, world: 'MAIN', func, args: [arg === undefined ? null : arg]}), 150000, 'RocketReach');
+async function inTab(tabId, func, arg, ms) {
+  const [r] = await withTimeout(chrome.scripting.executeScript({target: {tabId}, world: 'MAIN', func, args: [arg === undefined ? null : arg]}), ms || 150000, 'RocketReach');
   return r && r.result;
 }
 
@@ -113,60 +118,112 @@ function timingNote(T) {
 
 async function runJob(job, E) {
   const t0 = Date.now(), people = job.people || [];
-  let status = 'ok', note = '', tab = null;
-  const T = {lookup: 0, pause: 0, save: 0, limited: 0, slowest: null};
+  let status = 'ok', note = '', tab = null, step = 'opening RocketReach', saved = 0;
+  const T = {lookup: 0, pause: 0, save: 0, limited: 0, restarts: 0, slowest: null};
   const timed = async (k, f) => { const s = Date.now(); try { return await f(); } finally { T[k] += Date.now() - s; } };
-  const look = async arg => {
-    const res = await timed('lookup', () => inTab(tab.id, lookupBatch, arg));
-    for (const x of res) if (x.t) { T.limited += x.t.limited; if (!T.slowest || x.t.ms > T.slowest.ms) T.slowest = x.t; }
-    return res;
+
+  // when recent lookups started: the per-minute limit must hold across tabs and across runs, so it is kept here, not in the page
+  let starts = (await chrome.storage.local.get(['starts'])).starts || [];
+  const recent = () => (starts = starts.filter(t => Date.now() - t < 60000));
+  const newTab = async () => {
+    if (tab) { chrome.tabs.remove(tab.id).catch(() => {}); tab = null; }
+    tab = await openTab(E);
+    await inTab(tab.id, seedStarts, recent(), 30000);
   };
+
+  // results are saved as they arrive, one request at a time, so a problem later in the run never loses them
+  const pending = []; let saving = Promise.resolve(), saveError = null;
+  const save = item => {
+    pending.push(item);
+    saving = saving.then(async () => {
+      const items = pending.splice(0);
+      if (!items.length || saveError) return;
+      await timed('save', () => api('/api/ext/results', {run_id: job.run_id, items}));
+      saved += items.length;
+    }).catch(e => { saveError = saveError || e; });
+  };
+
+  // Look up `list`, a few at a time. Returns who was told to slow down, who got no answer (stuck tab), and a login/bot stop.
+  async function look(list, concurrency, last) {
+    const r = {slow: [], stuck: [], stop: null}, session = crypto.randomUUID(); let next = 0;
+    const worker = async () => {
+      while (next < list.length && !r.stop && !r.stuck.length && !saveError) {
+        const j = list[next++]; let x;
+        try {
+          x = ((await inTab(tab.id, lookupBatch, {people: [j], E: {...E, session}})) || [])[0];
+          if (!x) throw new Error('RocketReach page closed');
+        } catch (e) { starts.push(Date.now()); r.stuck.push(j); continue; }   // it may have started a lookup: count it
+        if (x.t) { T.limited += x.t.limited; if (x.t.started) starts.push(x.t.started); if (!T.slowest || x.t.ms > T.slowest.ms) T.slowest = x.t; }
+        if (x.state === 'login' || x.state === 'blocked') r.stop = x.state;
+        else if (x.error === 'ratelimit' && !last) r.slow.push(j);
+        else save({person_id: j.key, state: x.state, profile: x.profile, error: x.error});
+      }
+    };
+    await timed('lookup', () => Promise.all(Array.from({length: Math.min(concurrency, list.length)}, worker)));
+    if (r.stuck.length) r.stuck.push(...list.slice(next));
+    return r;
+  }
+  // the same, and if the tab stops answering: one more try for the unanswered people, in a new tab
+  async function lookTwice(list, concurrency, last) {
+    const r = await look(list, concurrency, last);
+    if (!r.stuck.length || r.stop || saveError) return r;
+    T.restarts++;
+    await newTab();
+    const again = await look(r.stuck, Math.min(4, concurrency), last);
+    if (again.stuck.length && !again.stop) throw new Error('RocketReach stopped answering, also in a new tab');
+    return {slow: r.slow.concat(again.slow), stuck: [], stop: again.stop};
+  }
+
   try {
     if (!E) throw new Error('LeadDeck sent no lookup recipe');
-    tab = await rocketReachTab(E);
-    const before = await inTab(tab.id, exportsLeft, E);
+    let before;
+    try { await newTab(); before = await inTab(tab.id, exportsLeft, E, 30000); }
+    catch (e) { T.restarts++; await newTab(); before = await inTab(tab.id, exportsLeft, E, 30000); }
     if (before === 'login') {
       status = 'failed'; note = 'Not logged in to RocketReach in this browser: open rocketreach.co, log in, then run again.';
     } else {
       const link = new RegExp(E.link_pattern), skip = new RegExp(E.skip_link_pattern);
       const jobs = people.map(p => ({key: p.id, link: (p.linkedin_url && link.test(p.linkedin_url) && !skip.test(p.linkedin_url)) ? p.linkedin_url : '',
         name: (p.full_name || '').trim(), employer: (p.company_name || '').trim()}));
+      step = 'looking people up';
       for (let i = 0; i < jobs.length && status === 'ok'; i += E.batch) {
-        const chunk = jobs.slice(i, i + E.batch);
-        const ready = chunk.filter(j => j.link || (j.name && j.employer));
-        let res = ready.length ? await look({people: ready, E}) : [];
-        const slow = res.filter(x => x.error === 'ratelimit');
-        if (slow.length) {  // RocketReach asked to slow down: wait for its per-minute window, then retry those once
+        if (Date.now() - tab.at > TAB_MAX_MS) await newTab();
+        const chunk = jobs.slice(i, i + E.batch), able = j => j.link || (j.name && j.employer);
+        chunk.filter(j => !able(j)).forEach(j => save({person_id: j.key, state: 'error', error: 'no LinkedIn URL or name+company to match on'}));
+        const ready = chunk.filter(able);
+        let r = ready.length ? await lookTwice(ready, E.concurrency) : {slow: [], stop: null};
+        if (r.slow.length && !r.stop) {  // RocketReach asked to slow down: wait for its per-minute window, then retry those once
           await timed('pause', () => sleep(E.retry_wait_ms));
-          const again = await look({people: ready.filter(j => slow.some(s => s.key === j.key)), E: {...E, concurrency: Math.min(4, E.concurrency)}});
-          res = res.map(x => again.find(a => a.key === x.key) || x);
+          r = await lookTwice(r.slow, Math.min(4, E.concurrency), true);
         }
-        const stop = res.find(x => x.state === 'login' || x.state === 'blocked');
-        if (stop) {
+        if (r.stop) {
           status = 'failed';
-          note = stop.state === 'login' ? 'RocketReach logged this browser out: log in to rocketreach.co again.' : 'RocketReach showed a bot check: stopped so the account is not flagged. Try again later.';
+          note = r.stop === 'login' ? 'RocketReach logged this browser out: log in to rocketreach.co again.' : 'RocketReach showed a bot check: stopped so the account is not flagged. Try again later.';
         }
-        const items = chunk.map(j => {
-          const x = res.find(r => r.key === j.key);
-          if (!x) return {person_id: j.key, state: 'error', error: 'no LinkedIn URL or name+company to match on'};
-          return {person_id: j.key, state: x.state, profile: x.profile, error: x.error};
-        }).filter(it => it.state !== 'login' && it.state !== 'blocked' && it.state !== 'skipped');
-        if (items.length) await timed('save', () => api('/api/ext/results', {run_id: job.run_id, items}));
+        await saving;
+        if (saveError) { step = 'saving to LeadDeck'; throw saveError; }
       }
-      const after = await inTab(tab.id, exportsLeft, E);
+      const after = await inTab(tab.id, exportsLeft, E, 30000).catch(() => null);   // everyone is saved: never fail the run for this
       note = (note ? note + ' · ' : '') + `${people.length} lead(s) in ${Math.round((Date.now() - t0) / 1000)}s` +
-        (typeof before === 'number' && typeof after === 'number' ? `; RocketReach Person Exports ${before} before, ${after} after` : '') + '; ' + timingNote(T);
+        (typeof before === 'number' && typeof after === 'number' ? `; RocketReach Person Exports ${before} before, ${after} after` : '') + '; ' + timingNote(T) +
+        (T.restarts ? `; RocketReach tab reopened ${T.restarts} time(s)` : '');
     }
-  } catch (e) { status = 'failed'; note = 'Browser error: ' + e.message; }
-  finally {
+  } catch (e) {
+    await saving;
+    status = 'failed';
+    note = `Stopped while ${step}: ${e.message}. ${saved} of ${people.length} lead(s) saved` + (saved < people.length ? '; run again for the rest.' : '.');
+  } finally {
+    await chrome.storage.local.set({starts: recent()});
     try { await api('/api/ext/finish', {run_id: job.run_id, status, note}); } catch (e) {}
-    if (tab && tab.created) chrome.tabs.remove(tab.id).catch(() => {});
+    if (tab) chrome.tabs.remove(tab.id).catch(() => {});
     setLast(`Run ${job.run_id}: ${status}${note ? ' (' + note + ')' : ''}`);
   }
 }
 
 // ---------------------------------------------------------------- run inside the RocketReach tab
-// These two functions are copied into the page, so they use nothing from this file; E is LeadDeck's recipe.
+// These functions are copied into the page, so they use nothing from this file; E is LeadDeck's recipe.
+
+function seedStarts(starts) { window.__leaddeckStamps = starts; }   // lookups already started in the last minute
 
 async function exportsLeft(E) {
   const csrf = decodeURIComponent((document.cookie.split('; ').find(c => c.startsWith(E.csrf_cookie + '=')) || '').split('=')[1] || '');
@@ -182,11 +239,11 @@ async function lookupBatch({people, E}) {
   const csrf = decodeURIComponent((document.cookie.split('; ').find(c => c.startsWith(E.csrf_cookie + '=')) || '').split('=')[1] || '');
   const H = {'content-type': 'application/json', [E.csrf_header]: csrf};
   const sleep = ms => new Promise(r => setTimeout(r, ms));
-  const stamps = window.__leaddeckStamps = window.__leaddeckStamps || [];   // shared across batches in this tab
+  const stamps = window.__leaddeckStamps = window.__leaddeckStamps || [];   // shared by all lookups in this tab
   async function slot(t) {                                                  // never more than E.per_minute lookups a minute
     for (;;) {
       const now = Date.now(); while (stamps.length && now - stamps[0] > 60000) stamps.shift();
-      if (stamps.length < E.per_minute) { stamps.push(now); return; }
+      if (stamps.length < E.per_minute) { stamps.push(now); t.started = now; return; }
       await sleep(60000 - (now - stamps[0]) + 50); t.waitSlot += Date.now() - now;
     }
   }
@@ -202,7 +259,7 @@ async function lookupBatch({people, E}) {
     }
     throw {kind: 'ratelimit'};
   }
-  const base = {...E.search_base, search_events_session_id: crypto.randomUUID()};
+  const base = {...E.search_base, search_events_session_id: E.session || crypto.randomUUID()};
   const profileUrl = id => E.profile_path.replace('{id}', id);
   async function one(p, t) {
     try {

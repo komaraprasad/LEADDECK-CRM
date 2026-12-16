@@ -1,5 +1,6 @@
 """Enrichment orchestration: eligibility, estimate, capped run, contact points, ledger, compliance."""
 from __future__ import annotations
+import re
 from backend.db import Database, now_iso
 from backend.leads import campaign_person_ids
 from backend.normalize import normalize_name
@@ -93,6 +94,57 @@ def _email_pref(value: str | None, company_domain: str, label: str | None = None
     if company_domain and (d == company_domain or d.endswith("." + company_domain)):
         return 2
     return 0 if d in PERSONAL_EMAIL_DOMAINS or (label or "").lower() == "personal" else 1
+
+
+# Words that say nothing about which company it is, so they never prove that a domain belongs to it.
+_GENERIC_WORDS = frozenset("the and of for inc llc llp ltd limited pvt private gmbh corp corporation company group holdings plc global "
+                           "international india technologies technology tech solutions solution services service systems software consulting".split())
+
+
+def _domain_fits(domain: str, company_domain: str, company_name: str | None) -> bool:
+    """Could this email domain be the company's? Same site, or a domain that resembles the name (drimco.net for DRIMCO GmbH,
+    tcs.com for Tata Consultancy Services). Deliberately generous: only a clearly different domain should be flagged."""
+    if company_domain and (domain == company_domain or domain.endswith("." + company_domain) or company_domain.endswith("." + domain)):
+        return True
+    labels = lambda d: [re.sub(r"[^a-z0-9]", "", x) for x in d.split(".")[:-1] if x not in ("co", "com", "org", "net", "ac", "edu", "gov", "mail", "www")]
+    mine = labels(domain)
+    if set(mine) & {x for x in labels(company_domain) if len(x) > 2}:
+        return True
+    words = re.findall(r"[a-z0-9]+", normalize_name(company_name))
+    if not words:
+        return True  # nothing to compare with: cannot say it is wrong
+    key = [w for w in words if w not in _GENERIC_WORDS] or words
+    initials = {"".join(w[0] for w in ws) for ws in (words, key) if len(ws) > 1}
+    whole = "".join(words)
+    return any((len(x) > 2 and x in whole) or any(len(w) > 2 and w in x for w in key) or "".join(key) in x
+               or any(x == i or (len(i) > 2 and x.startswith(i)) for i in initials) for x in mine)
+
+
+def email_doubts(db: Database, ids: list[int]) -> dict[int, str]:
+    """{person_id: why} for leads whose main email (the one shown and exported) is not on their company's domain.
+    A personal mailbox is normal for a candidate, so it is mentioned only for other leads."""
+    if not ids:
+        return {}
+    ph = ",".join("?" for _ in ids)
+    found: dict[int, str] = {}
+    for c in db.query(f"SELECT person_id, value FROM contact_points WHERE kind='email' AND verification <> 'invalid' AND person_id IN ({ph}) "
+                      "ORDER BY person_id, is_primary DESC, id", ids):
+        found.setdefault(c["person_id"], c["value"])
+    out = {}
+    for p in db.query("SELECT p.id, p.email, p.lead_type, c.name, c.domain, c.website FROM people p LEFT JOIN companies c ON c.id = p.company_id "
+                      f"WHERE p.id IN ({ph})", ids):
+        email = (p["email"] or "").strip() or found.get(p["id"], "")
+        if "@" not in email:
+            continue
+        d = _domain(email)
+        if _domain_fits(d, _domain(p["domain"] or p["website"]), p["name"]):
+            continue
+        if d in PERSONAL_EMAIL_DOMAINS:
+            if p["lead_type"] != "candidate":
+                out[p["id"]] = f"main email is a personal address ({d})"
+        else:
+            out[p["id"]] = f"main email is at {d}, which does not look like {str(p['name']).strip()[:80]}: check before using"
+    return out
 
 
 def _best_first(cps: list[dict], company_domain: str = "") -> list[dict]:
@@ -341,8 +393,9 @@ def campaign_stats(db: Database, cid: int, provider_name: str | None = None) -> 
     for v in latest.values():
         key = {"matched": "matched", "not_found": "not_found", "mismatch": "wrong_person"}.get(v["status"], "errors")
         out[key] += 1
-        out["needs_review"] += v["review"]
     looked = list(latest)
+    doubts = email_doubts(db, [pid for pid, v in latest.items() if v["status"] == "matched"])
+    out["needs_review"] = sum(1 for pid, v in latest.items() if v["review"] or pid in doubts)   # the same leads as the export's Needs Review
     if not looked:   # leads, but none looked up yet: all zeros ("IN ()" is not valid SQL)
         return out
     lph = ",".join("?" for _ in looked)

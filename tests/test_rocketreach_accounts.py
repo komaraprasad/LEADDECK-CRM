@@ -169,8 +169,8 @@ def test_jobs_carry_the_lookup_recipe_and_old_extensions_are_asked_to_update():
     assert ana.get("/api/me/rocketreach").get_json()["extension_outdated"] is False
 
 
-def test_extension_run_note_says_where_the_time_went():
-    """The real background.js against a fake RocketReach: p2 gets one 429 (5 s wait), p3's profile needs 8 polls."""
+def _extension_run(scenario=""):
+    """Run the real background.js against a fake RocketReach (tests/extension_run.js)."""
     import json, pathlib, shutil, subprocess
     import pytest
     from backend.rocketreach_routes import ENGINE
@@ -178,14 +178,47 @@ def test_extension_run_note_says_where_the_time_went():
     if not node:
         pytest.skip("node is not installed")
     js = pathlib.Path(__file__).with_name("extension_run.js")
-    r = subprocess.run([node, str(js), json.dumps(ENGINE)], capture_output=True, text=True, timeout=30)
+    r = subprocess.run([node, str(js), json.dumps(ENGINE), scenario], capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
-    out = json.loads(r.stdout)
+    return json.loads(r.stdout), ENGINE
+
+
+def test_extension_run_note_says_where_the_time_went():
+    """p2 gets one 429 (5 s wait), p3's profile needs 8 polls."""
+    out, ENGINE = _extension_run()
     assert out["finish"]["status"] == "ok" and [x["state"] for x in out["results"]] == ["ok"] * 3
     assert all(set(x) <= {"person_id", "state", "profile", "error"} for x in out["results"])   # timings stay out of the data
     note = out["finish"]["note"]
     assert note.startswith("3 lead(s) in 11s; RocketReach Person Exports 100 before, 100 after; ")
-    assert "lookups 8s, retry pause 0s, saving 3s; RocketReach slow-downs (429): 1; " in note
+    assert "lookups 8s, retry pause 0s, saving 9s; RocketReach slow-downs (429): 1; " in note
     assert "slowest person 8s (429 waits 0s, speed limit 0s, waiting for profile 8s)" in note
     assert len(note) < 500
     assert out["calls"].count(ENGINE["search_path"]) == 4 and out["calls"].count(ENGINE["lookup_path"]) == 3   # no extra calls
+
+
+def test_extension_works_in_its_own_tab_and_keeps_the_speed_limit():
+    out, _ = _extension_run()
+    assert out["tabs"] == 1 and out["closed"] == [1]        # its own tab, closed afterwards; the user's tab is never used
+    assert out["seeded"] == [1]                             # a lookup from 5 s ago still counts, one from 90 s ago does not
+    assert len(out["starts"]) == 4                          # ... and these 3 lookups count for the next run
+
+
+def test_extension_retries_a_stuck_tab_once_and_loses_nothing():
+    out, _ = _extension_run("stuck")
+    assert out["finish"]["status"] == "ok" and "RocketReach tab reopened 1 time(s)" in out["finish"]["note"]
+    assert sorted((x["person_id"], x["state"]) for x in out["results"]) == [(1, "ok"), (2, "ok"), (3, "ok")]
+    assert out["tabs"] == 2 and out["closed"] == [1, 2]
+
+
+def test_extension_that_stays_stuck_keeps_what_it_found_and_says_so():
+    out, _ = _extension_run("dead")
+    assert out["finish"]["status"] == "failed" and sorted(x["person_id"] for x in out["results"]) == [1, 3]
+    assert out["finish"]["note"] == ("Stopped while looking people up: RocketReach stopped answering, also in a new tab. "
+                                     "2 of 3 lead(s) saved; run again for the rest.")
+    assert out["tabs"] == 2                                 # one retry, not an endless loop
+
+
+def test_extension_stops_when_logged_out():
+    out, _ = _extension_run("logout")
+    assert out["finish"]["status"] == "failed" and "log in to rocketreach.co again" in out["finish"]["note"]
+    assert 2 not in [x["person_id"] for x in out["results"]] and out["tabs"] == 1
